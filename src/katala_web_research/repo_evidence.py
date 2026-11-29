@@ -69,9 +69,12 @@ def evidence_document(checkout: Path, admission: str, receipt: Path, receipt_sha
         raise ValueError("Git blob size differs from receipt")
     with subprocess.Popen([*command, "cat-file", "blob", oid], env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        assert proc.stdout is not None
-        digest = hashlib.file_digest(proc.stdout, "sha256").hexdigest()
-        if proc.wait() or digest != expected:
+        output = proc.stdout
+        assert output is not None
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: output.read(1024 * 1024), b""):
+            digest.update(chunk)
+        if proc.wait() or digest.hexdigest() != expected:
             raise ValueError("artifact SHA-256 differs from receipt")
 
     # Keep the verified association; artifact bodies, arbitrary receipt fields and local paths
