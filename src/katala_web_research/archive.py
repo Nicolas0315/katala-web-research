@@ -334,7 +334,7 @@ class Archive:
         with self.conn:
             inserted = False
             if add:
-                cursor = self.conn.execute(_REPO_INSERT_SQL + " ON CONFLICT(repo_path, rel_path) DO NOTHING",
+                cursor = self.conn.execute(_REPO_INSERT_IF_ABSENT_SQL,
                                            _repo_upsert_params(document))
                 inserted = cursor.rowcount == 1
             row = self.conn.execute(
@@ -731,6 +731,7 @@ INSERT INTO repo_documents(
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
+_REPO_INSERT_IF_ABSENT_SQL = _REPO_INSERT_SQL + "ON CONFLICT(repo_path, rel_path) DO NOTHING"
 _REPO_UPSERT_SQL = _REPO_INSERT_SQL + """
 ON CONFLICT(repo_path, rel_path) DO UPDATE SET
   repo_name=excluded.repo_name,
