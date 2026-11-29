@@ -187,6 +187,21 @@ The CLI never writes those values into archives, reports, logs, or config files.
 
 `kwr repos scan` indexes README, AGENTS, Skill files, project manifests, and small text docs from Git repositories under a root path. It skips `.git`, `node_modules`, caches, raw downloads, logs, sessions, build outputs, and vendored directories. Use `kwr repos query --repo NAME --path TEXT` or inline `repo:NAME path:TEXT` terms to scope local retrieval.
 
+For a reviewed personal research result, index the association between an exact Git blob and an independently pinned receipt:
+
+```sh
+kwr repos evidence add --checkout "$CHECKOUT" --admit-personal example-lab/project:results/sample.json \
+  --receipt "$RECEIPT" --receipt-sha256 "$RECEIPT_SHA256" --archive "$ARCHIVE" --json
+kwr repos evidence check --checkout "$CHECKOUT" --admit-personal example-lab/project:results/sample.json \
+  --receipt "$RECEIPT" --receipt-sha256 "$RECEIPT_SHA256" --archive "$ARCHIVE" --json
+kwr repos query "$RECEIPT_SHA256" --archive "$ARCHIVE" --json
+```
+
+Select a private local archive. The operator supplies the trusted SHA-256 of the entire receipt and admits exactly one repository and literal path. The JSON receipt records a successful `result` (`PASS`, `VERIFIED` or `SUCCEEDED`), integer `exit_code` zero, `repository`, and full `commit_sha`. Its `actual_result.artifact` contains the same `repository` and `commit_sha`, plus `source_path`, full `git_blob`, `bytes` and `sha256`. Obtain the trusted receipt digest through the existing review or verification process.
+
+The CLI reads Git objects locally and hashes the blob at the recorded commit. The archive retains identifiers, content digests, byte count and a versioned source URL. Repeating `add` preserves the first index entry. Each distinct commit and receipt has its own searchable link, even when two commits share the same blob. `check` opens the existing archive read-only and compares the record with a fresh local verification. This verifies the stored association without running the research project's software. Keep the original receipt and artifact available for subsequent checks.
+
+
 The command is designed for a local repository corpus such as `~/Documents/GitHub`, but also works with any readable repository folder. If macOS blocks that folder with TCC permissions, grant terminal access and rerun the same command; no code change is needed.
 
 ## Research Briefs
