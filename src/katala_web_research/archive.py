@@ -22,12 +22,16 @@ DEFAULT_ARCHIVE = Path(".katala-web-research/archive.sqlite")
 
 
 class Archive:
-    def __init__(self, path: str | Path = DEFAULT_ARCHIVE) -> None:
+    def __init__(self, path: str | Path = DEFAULT_ARCHIVE, *, read_only: bool = False) -> None:
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self.path)
+        if read_only:
+            self.conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+        else:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(self.path)
         self.conn.row_factory = sqlite3.Row
-        self._init_schema()
+        if not read_only:
+            self._init_schema()
 
     def close(self) -> None:
         self.conn.close()
@@ -324,6 +328,24 @@ class Archive:
     def upsert_repo_document(self, document: RepoDocument) -> None:
         self.conn.execute(_REPO_UPSERT_SQL, _repo_upsert_params(document))
         self.conn.commit()
+
+    def confirm_repo_evidence(self, document: RepoDocument, *, add: bool) -> bool:
+        """Insert once under the revision/receipt identity and reject any conflicting archive entry."""
+        with self.conn:
+            inserted = False
+            if add:
+                cursor = self.conn.execute(_REPO_INSERT_IF_ABSENT_SQL,
+                                           _repo_upsert_params(document))
+                inserted = cursor.rowcount == 1
+            row = self.conn.execute(
+                "SELECT repo_name, title, content, kind, context, file_size, content_sha256 FROM repo_documents "
+                "WHERE repo_path=? AND rel_path=?", (document.repo_path, document.rel_path)
+            ).fetchone()
+            if row is None:
+                raise ValueError("verified research link is absent from the archive")
+            if any(row[k] != getattr(document, k) for k in row.keys()):
+                raise ValueError("archived research link differs from the verified evidence")
+        return inserted
 
     def upsert_repo_documents(self, documents: list[RepoDocument], *, batch_size: int = 500) -> int:
         for start in range(0, len(documents), batch_size):
@@ -702,12 +724,15 @@ def _project_hit_from_row(row: sqlite3.Row) -> ProjectHit:
     )
 
 
-_REPO_UPSERT_SQL = """
+_REPO_INSERT_SQL = """
 INSERT INTO repo_documents(
   repo_path, repo_name, rel_path, title, content, kind, indexed_at, context,
   file_size, file_mtime_ns, content_sha256
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+_REPO_INSERT_IF_ABSENT_SQL = _REPO_INSERT_SQL + "ON CONFLICT(repo_path, rel_path) DO NOTHING"
+_REPO_UPSERT_SQL = _REPO_INSERT_SQL + """
 ON CONFLICT(repo_path, rel_path) DO UPDATE SET
   repo_name=excluded.repo_name,
   title=excluded.title,

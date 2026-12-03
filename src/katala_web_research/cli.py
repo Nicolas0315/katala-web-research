@@ -29,6 +29,7 @@ from .providers import (
 )
 from .query_builder import build_search_query, categorize_url
 from .reader import read_url
+from .repo_evidence import evidence_document
 from .report import build_report
 from .source_registry import source_registry
 from .workflow import enrich_search_results, search_with_plan
@@ -133,6 +134,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_repos_scan.add_argument("--no-incremental", action="store_true")
     p_repos_scan.add_argument("--json", action="store_true")
     p_repos_scan.set_defaults(func=cmd_repos_scan)
+
+    p_evidence = repos_sub.add_parser("evidence", help="add or recheck one immutable personal Git artifact receipt")
+    p_evidence.add_argument("action", choices=("add", "check"))
+    p_evidence.add_argument("--checkout", required=True, type=Path)
+    p_evidence.add_argument("--admit-personal", required=True, metavar="OWNER/REPO:PATH")
+    p_evidence.add_argument("--receipt", required=True, type=Path)
+    p_evidence.add_argument("--receipt-sha256", required=True)
+    p_evidence.add_argument("--archive", required=True, type=Path)
+    p_evidence.add_argument("--json", action="store_true")
+    p_evidence.set_defaults(func=cmd_repos_evidence)
 
     p_repos_query = repos_sub.add_parser("query", help="search indexed repository documents")
     p_repos_query.add_argument("terms")
@@ -478,6 +489,18 @@ def cmd_repos_scan(args: argparse.Namespace) -> int:
         print(f"repos: {len(payload['repos'])}")
         for warning in warnings:
             print(f"warning: {warning}")
+    return 0
+
+
+def cmd_repos_evidence(args: argparse.Namespace) -> int:
+    doc = evidence_document(args.checkout, args.admit_personal, args.receipt, args.receipt_sha256)
+    add = args.action == "add"
+    with contextlib.closing(Archive(args.archive, read_only=not add)) as archive:
+        inserted = archive.confirm_repo_evidence(doc, add=add)
+    if args.json:
+        print_json({"verified": True, "inserted": inserted, "document_url": doc.document_url, **json.loads(doc.content)})
+    else:
+        print(doc.document_url)
     return 0
 
 
