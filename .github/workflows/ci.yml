@@ -18,7 +18,7 @@ jobs:
   # months while CI was green, because CI only ran the tests. The gate is shared with
   # the rest of the organisation so a blind spot found anywhere closes here too.
   no-instance-data:
-    uses: katalalab/.github/.github/workflows/instance-data-gate.yml@main
+    uses: Nicolas0315/katala-os/.github/workflows/instance-data-gate.yml@b37488249009684611089d8b6a83e6fa4e37be91
 
   verify:
     runs-on: ubuntu-latest
