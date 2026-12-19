@@ -6,7 +6,7 @@ import re
 import sqlite3
 import sys
 from contextlib import closing
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -87,7 +87,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     for v in variants:
         try:
             groups.append(fetch(port, v))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("Local RustXNG unavailable")
             break
     hits = reciprocal_rank_fusion(groups)
@@ -96,7 +96,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     if external_port and fallback:
         try:
             hits = reciprocal_rank_fusion(groups + [fetch(external_port, query, True)])
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]

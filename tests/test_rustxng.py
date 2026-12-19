@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import patch
 
@@ -48,3 +49,17 @@ class Integration(unittest.TestCase):
         self.assertEqual(listing["result"]["tools"][0]["name"], "katala_search")
         self.assertIn("content", result["result"])
         fetch.assert_called_once_with(1, "Git")
+
+    @patch.object(rx, "fetch")
+    def test_truncated_response_does_not_stop_stdio(self, fetch):
+        fetch.side_effect = [IncompleteRead(b"partial"), IncompleteRead(b""), [], []]
+        request = {"method": "tools/call", "params": {"name": "katala_search", "arguments": {"query": "Git"}}}
+        stream = io.StringIO("".join(json.dumps(dict(request, id=i)) + "\n" for i in (1, 2)))
+        out = io.StringIO()
+        with patch("sys.stdin", stream), patch("sys.stdout", out):
+            rx.serve(1, None, 2)
+        first, second = [
+            json.loads(json.loads(line)["result"]["content"][0]["text"]) for line in out.getvalue().splitlines()
+        ]
+        self.assertEqual(first["warnings"], ["Local RustXNG unavailable", "External lookup unavailable"])
+        self.assertEqual(second["warnings"], [])
