@@ -29,6 +29,8 @@ class DomainTermsTest(unittest.TestCase):
 
     def test_rust_topics(self):
         for query, term in (
+            ("Rust 非同期処理", "async"),
+            ("Rust 同期処理", "concurrency"),
             ("Rustで借用", "borrowing"),
             ("Rust HashMapのentry", "hash maps"),
             ("Rustのライフタイム", "lifetimes"),

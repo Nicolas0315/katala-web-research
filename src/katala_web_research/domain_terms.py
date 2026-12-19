@@ -93,7 +93,7 @@ _RUST = (
     ("message passing", r"チャネル|チャンネル|メッセージ|\bmpsc\b"),
     ("shared state", r"共有状態|排他|\b(mutex|arc)\b"),
     ("threads", "スレッド|thread"),
-    ("concurrency", "並行|並列|同期処理"),
+    ("concurrency", "並行|並列|(?<!非)同期処理"),
     ("async", "非同期|await|async"),
     ("running tests", "テスト.*実行|テスト.*絞|テスト.*並列"),
     ("tests", r"テスト|\btest\b"),
