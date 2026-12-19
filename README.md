@@ -271,3 +271,33 @@ GitHub Flow and contribution expectations are documented in
 - [docs/github-management.md](docs/github-management.md): GitHub publication and routine operation.
 - [docs/github-flow.md](docs/github-flow.md): branch, PR, verification, and merge flow.
 - [docs/completion-audit.md](docs/completion-audit.md): completion evidence.
+
+## RustXNG と Codex でローカル文書を検索する
+
+Python 版の開発用インストール後、RustXNG の clean プロファイルと構築済みの
+ローカル索引を用意します。以下は索引が index-docs にある場合の例です。
+
+```sh
+rustxng --profile clean --bind 127.0.0.1 --port 29483
+```
+
+別のターミナルで検索し、同じ Python 環境を Codex に登録します。
+
+```sh
+python3 -m katala_web_research.rustxng 'git rebase 使い方'
+codex mcp add katala_local -- "$(command -v python3)" -m katala_web_research.rustxng --stdio
+```
+
+新しいセッションで「katala_search で Git rebase の公式資料を探して」と依頼します。
+既存の kwr mcp とは独立した改行区切りの検索専用 MCP です。
+ローカル文書の抜粋は信頼できないデータとして扱ってください。
+
+- 既存の Katala DB を併用するには、両方のコマンドの末尾に
+  `--archive /absolute/path/to/archive.sqlite` を追加します。検索ごとに読み取り専用接続を開閉します。
+- 原文、空白区切りの ASCII 語、日英技術語辞書による展開を使い、
+  各上位5件を RRF で統合します。辞書は限定的で、一般翻訳は行いません。
+- ローカルの2ソースに共通する候補がない場合のみ、任意の
+  `--external-port 29484` で別の RustXNG に原文を送信できます。
+  この設定では外部の検索事業者へ検索語が送信されます。機密情報には使用しないでください。
+  既定では外部へのフォールバックは無効です。
+- 障害時は warnings、外部検索を試したかどうかは external_attempted で確認できます。
