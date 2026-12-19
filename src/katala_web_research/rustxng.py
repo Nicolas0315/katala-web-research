@@ -12,31 +12,24 @@ from urllib.parse import urlencode
 
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
+from .japanese import expand, headings
 from .models import SearchResult
-
-TERMS = {
-    "所有権": "ownership",
-    "借用": "borrowing",
-    "非同期": "async",
-    "配列": "array",
-    "正規表現": "regex",
-    "型ヒント": "typing",
-    "パス": "path",
-    "関数": "functions",
-    "スケジューラ": "scheduler",
-    "ベクタ": "vector",
-    "入門": "tutorial",
-    "参照": "reference",
-}
+from .rank import _dedupe_key
 
 
-def expand(query: str) -> list[str]:
-    words = [word for word in query.split() if word.isascii()]
-    translations = [en for ja, en in TERMS.items() if ja in query]
-    variants = [query, " ".join(words)]
-    if translations:
-        variants.append(" ".join(dict.fromkeys(words + translations)))
-    return list(dict.fromkeys(v for v in variants if v))
+def fuse(groups: list[list[SearchResult]], matches: list[SearchResult]) -> list[SearchResult]:
+    results = reciprocal_rank_fusion([*groups, matches])
+    # Reserve up to three strong official title hits. Keep two slots for full text.
+    boosts = {
+        _dedupe_key(h.url): (0.15 - i * 0.04 if i < 3 and h.metadata["heading_score"] >= 6 else 0.025 / (1 + i))
+        for i, h in enumerate(matches)
+    }
+    for h in results:
+        h.score = h.metadata["rrf_score"] + boosts.get(_dedupe_key(h.url), 0)
+    results.sort(key=lambda h: -h.score)
+    for i, h in enumerate(results, 1):
+        h.rank = i
+    return results
 
 
 def fetch(port: int, query: str, external: bool = False) -> list[SearchResult]:
@@ -71,10 +64,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     if re.search(r"(^|\s)[!?:][^\s]", query):
         raise ValueError("Use plain search terms without engine selectors")
     groups = []
+    matches: list[SearchResult] = []
     warnings = []
     if archive:
         try:
             with closing(Archive(archive, read_only=True)) as db:
+                matches = headings(db, query)
                 groups.append(
                     [
                         SearchResult(title=h.title, url=h.url, snippet=h.snippet, source="archive", rank=i)
@@ -90,12 +85,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("Local RustXNG unavailable")
             break
-    hits = reciprocal_rank_fusion(groups)
+    hits = fuse(groups, matches)
     # Only an operator-configured, separate endpoint may forward the original query.
     fallback = bool(external_port and (not hits or all(h.metadata["source_count"] < 2 for h in hits)))
     if external_port and fallback:
         try:
-            hits = reciprocal_rank_fusion(groups + [fetch(external_port, query, True)])
+            hits = fuse(groups + [fetch(external_port, query, True)], matches)
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
     return dict(
