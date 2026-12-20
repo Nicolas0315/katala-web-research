@@ -826,7 +826,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if args.check_searxng:
         probe = searxng_preflight()
         print(f"searxng_preflight: {probe['status']} - results={probe['result_count']} status={probe['status_code']}")
-    with sqlite3.connect(":memory:") as conn:
+    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
         conn.execute("CREATE VIRTUAL TABLE probe USING fts5(value)")
     print("sqlite_fts5: ok")
     return 0

@@ -73,6 +73,9 @@ savetxt テキスト.*保存
 loadtxt テキスト.*読
 """,
     "kubernetes": """
+taint-and-toleration noexecute|noschedule|tolerationseconds|許容時間|テイント
+service 外部.*(?:dns|ホスト).*サービス名|externalname
+persistent-volumes (?:pvc|永続ボリューム).*(?:使用中|削除|保護|terminating)
 controller コントローラ.*(?:状態|調整|制御ループ)|制御ループ
 garbage-collection (?:イメージ|コンテナ).*(?:自動削除|自動回収|ガベージ)|kubelet.*(?:削除|回収)
 runtime-class (?:コンテナ)?ランタイム.*(?:選択|指定|切り替|使い分)|runtimeclass
@@ -169,6 +172,15 @@ topology-spread-constraints トポロジ
 pod-security-standards セキュリティ標準
 """,
     "fastapi": """
+first-steps (?:get.*post|post.*get).*(?:同じ|同一)|同一.*(?:get.*post|post.*get)
+query-params (?:パス.*クエリ|クエリ.*パス).*(?:引数|順序|順番|混在)
+query-params-str-validations クエリ.*(?:ドキュメント|スキーマ).*(?:隠し|非表示|除外)
+body-nested-models (?:辞書|dict).*(?:整数|キーの型)|キー.*整数.*(?:辞書|json)
+path-params-numeric-validations パスパラメータ.*(?:説明|タイトル|制約|上限|下限)
+body-nested-models ボディ.*(?:配列|リスト|入れ子)|トップレベル.*(?:配列|リスト)
+path-operation-advanced-configuration (?:仕様書|スキーマ|openapi).*(?:除く|除き|除外|表示しない|隠す)
+response-change-status-code (?:作成|更新).*201.*200|(?:状況|条件).*ステータスコード.*変更
+testing-lifespan テスト.*(?:起動|終了処理|ライフスパン)|(?:起動処理|終了処理).*テスト
 query-params-str-validations クエリ.*(?:非推奨|隠す|正規表現|制約|検証)
 body-multiple-params モデル.*(?:一緒|単独|同時).*ボディ|ボディ.*(?:モデルと|複数の値)
 sub-dependencies 依存.*(?:再利用|キャッシュ|再計算|毎回|入れ子)
@@ -276,6 +288,9 @@ header-params ヘッダ
 background-tasks 応答.*後
 """,
     "nginx": """
+upstream (?:バックエンド|上流|ワーカー).*(?:アイドル接続|接続プール|接続を再利用)
+rewrite (?:固定|テキスト|本文).*ステータスコード.*返|ステータスコード.*(?:本文|テキスト)
+upstream (?:ipアドレス|接続元).*(?:同じ|固定).*(?:サーバ|振り分)|ip_hash
 core (?:相対|絶対).*リダイレクト|リダイレクト.*(?:相対|絶対|ポート番号)
 proxy (?:上流|転送先|バックエンド|応答).*cookie|cookie.*(?:ドメイン|パス|書き換え)
 log アクセスログ.*(?:エスケープ|形式|json|書式)
@@ -354,6 +369,17 @@ autoindex 一覧
 access 拒否|許可
 """,
     "linux": """
+kernel-parameters (?:ブート|起動時).*(?:cpu|コア数|メモリ容量|パラメータ)|cpu数.*(?:ブート|起動時)
+vm メモリマッピング.*(?:数|上限)|マップ領域.*上限|max_map_count
+transhuge 透過的.*(?:巨大|ヒュージ)ページ|透明ヒュージページ
+hugetlbpage ヒュージページ|hugetlb|巨大ページ
+numa_memory_policy numa.*(?:ポリシー|メモリ配置)
+cgroup-v2 cgroup.*(?:階層|リソース制限|メモリ上限|cpu使用)|制御グループ
+psi (?:メモリ|cpu|入出力).*圧力|pressure.stall
+sysrq マジックキー|sysrq
+fs (?:非同期i/o|aio).*(?:数|上限)
+cpufreq 周波数.*(?:下限|上限|設定|制御)|cpu.*クロック
+usage damon.*(?:監視|実行|使い方)
 vm メモリ.*(?:最低限|最低量|空けて|最低空き)|min_free_kbytes
 ksm ksm|同一.*メモリページ|メモリ.*重複排除
 serial-console シリアル.*(?:ポート|コンソール)|コンソール.*シリアル
@@ -436,6 +462,14 @@ oom メモリ不足
 proc procfs
 """,
     "python": r"""
+pathlib 相対パス|パス.*(?:基準|親ディレクトリ|拡張子を変|絶対化)
+collections 名前付き.*タプル|タプル.*(?:名前|フィールド)|両端キュー|デフォルト値付き辞書
+functools デコレータ.*(?:関数名|引き継|メタデータ|ドキュメント)|元の関数.*(?:名前|属性).*維持
+datetime 日付.*(?:足す|足し|進め|戻す|加算|翌週|差を|何日後)|日数.*加算
+os (?:親|複数階層|入れ子).*ディレクトリ.*(?:作|生成)|ディレクトリ.*(?:存在|再帰的に作成)
+random 重み.*(?:選|抽選|抽出)|抽選|復元抽出
+bz2 bzip2|bz2
+types (?:辞書|マッピング).*(?:読み取り専用|読取専用)|mappingproxytype
 inspect (?:関数|クラス|メソッド).*ソース|ソースコード.*(?:表示|読|取り出|調べ)
 string (?:ascii|英字|英数字|記号).*(?:定数|一覧|文字集合)|文字列.*テンプレート
 numbers (?:有理数|実数|複素数|数値).*抽象|数値.*クラス階層

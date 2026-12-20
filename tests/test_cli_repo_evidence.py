@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from katala_web_research.cli import main
@@ -85,7 +85,7 @@ class EvidenceCommand(unittest.TestCase):
             git("remote", "set-url", "origin", "https://github.com/other/repository.git")
             self.assertNotEqual(request("check", old)[0], 0)
             git("remote", "set-url", "origin", f"https://github.com/{owner}")
-            with sqlite3.connect(archive) as database:
+            with closing(sqlite3.connect(archive)) as database, database:
                 rows = database.execute("SELECT content, repo_path, indexed_at FROM repo_documents").fetchall()
                 self.assertEqual(len(rows), 3)
                 self.assertNotIn("private_body", repr(rows))

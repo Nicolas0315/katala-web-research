@@ -4,18 +4,9 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from .intent import parse
 from .models import SearchResult
 
-_LOOKUP = re.compile(
-    r"一覧|列挙|表示|確認|調べ|見る|見たい|取得|探す|監視|調査|検索|知りたい|リスト|\b(?:show|list|ls|inspect|ps|top)\b",
-    re.ASCII,
-)
-_CHANGE = re.compile(
-    r"削除|消去|掃除|消す|取り除|片付|破棄|整理|初期化|消した|クリア|元に戻|アンインストール|取り下げ|撤回|強制|変更した|"
-    r"停止(?:したい|する|して(?!い|る)|させ|方法|の方法)|切断|離脱|脱退|リセット|取り消|ネットワークを外|"
-    r"\b(?:prune|rm|rmi|clean|reset|down|yank|uninstall|remove|kill|stop|disconnect|leave|filter-branch)\b",
-    re.ASCII,
-)
 _BLOCKED = {
     "docs.docker.com": {
         "prune",
@@ -36,19 +27,26 @@ _BLOCKED = {
 
 
 def read_only(query: str) -> bool:
-    text = unicodedata.normalize("NFKC", query).lower()
-    text = re.sub(r"(?:削除|消去|変更|停止|切断|離脱|脱退|破棄|整理|初期化)(?:せず|しない|する前に|せぬ)|消さず|消さない", "", text)
-    return bool(_LOOKUP.search(text) and not _CHANGE.search(text))
+    intent = parse(query)
+    return intent.lookup and not intent.change
 
 
 def docker_target(query: str) -> str:
-    q = unicodedata.normalize("NFKC", query).lower()
-    if "docker" not in q or not read_only(q):
+    intent = parse(query)
+    text = unicodedata.normalize("NFKC", query).lower()
+    if "docker" not in text or not read_only(query):
         return ""
-    compose = "compose" in q or "コンポーズ" in q
+    q = intent.focus
+    compose = "compose" in text or "コンポーズ" in text
     if "プロセス" in q or "process" in q:
         return "compose/top" if compose else "container/top"
     if compose:
+        if "イメージ" in q:
+            return "compose/images"
+        if "プロジェクト" in q:
+            return "compose/ls"
+        if re.search("使用量|使用率|統計", q):
+            return "compose/stats"
         if "ポート" in q:
             return "compose/port"
         if "ログ" in q:
@@ -75,10 +73,10 @@ def docker_target(query: str) -> str:
         ("サービス", "service"),
         ("ノード", "node"),
     ):
-        if label in q:
+        if label == intent.target:
             if re.search("詳細|保存先|保存場所|マウント|アドレス|メタデータ|設定値|環境変数|ラベル", q):
                 return kind + "/inspect"
-            if re.search(label + r"\s*(?:の名前|名|のid)?(?:を|の|は|が)?\s*(?:一覧|列挙|リスト|名前だけ|すべて表示)", q):
+            if re.search(label + r"\s*(?:の?名前|名|の?id)?(?:を|の|は|が)?\s*(?:一覧|列挙|リスト|名前だけ|すべて表示)", q):
                 return kind + "/ls"
     return ""
 

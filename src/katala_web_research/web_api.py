@@ -3,7 +3,30 @@
 import re
 import unicodedata
 
+from .intent import positive_text
+
 _NUMPY = """
+linalg.pinv ムーア.*ペンローズ|擬似逆|疑似逆|一般化逆
+reshape 変形|(?:次元|行列|形状).*(?:作り直|形を変え|整形)|行優先|列優先
+fft.ifft 逆フーリエ|フーリエ.*逆変換
+fft.rfft 実数.*フーリエ
+fft.fftfreq フーリエ.*周波数|周波数ビン
+diff (?:隣接|隣り合う|隣同士).*(?:引き算|差を取)|階差
+cumprod 累積積|累積乗算|累積.*掛け
+cumsum 累計|累積(?:和|合計)|順に足し
+argmax 最大.*(?:場所|何行|何番|位置|添字|番号|インデックス|何列)|一番大き.*(?:位置|番号|添字)
+argmin 最小.*(?:場所|何行|何番|位置|添字|番号|インデックス|何列)|一番小さ.*(?:位置|番号|添字)
+std 標準偏差|標準へんさ
+mean 算術平均|相加平均
+prod 全要素.*(?:積を|掛け)|総乗
+quantile 四分位|分位点
+max 最大(?:を|の値|$)|一番大きい値
+min 最小(?:を|の値|$)|一番小さい値
+sum 和を求め|足し合わせ|和$
+meshgrid 格子.*座標|座標.*格子|直積.*座標
+linalg.qr 直交.*(?:上三角|三角行列)|(?:行列|正規直交).*qr
+searchsorted 二分探索|(?:整列済|ソート済|昇順).*挿入
+argwhere (?:ゼロ以外|非ゼロ|0以外|条件).*(?:一行|1行|座標|行ごと)
 linalg.cond 条件数|条件の悪さ
 linalg.slogdet 行列式.*(?:対数|符号)|対数行列式
 linalg.eigh (?:対称|エルミート).*固有
@@ -27,16 +50,9 @@ savez_compressed 圧縮.*保存|圧縮.*アーカイブ
 load (?:npy|npz|バイナリ).*(?:復元|読み込)
 empty_like 同じ形.*(?:未初期化|初期化せず)
 full_like 同じ形.*(?:指定値|任意の値|定数)
-nanargmax (?:nan|欠損).*最大.*(?:位置|添字|インデックス)
-nanargmin (?:nan|欠損).*最小.*(?:位置|添字|インデックス)
-nanvar (?:nan|欠損).*分散
-nanpercentile (?:nan|欠損).*(?:百分位|パーセンタイル)
-nanquantile (?:nan|欠損).*分位
-nancumsum (?:nan|欠損).*累積和
 argwhere (?:真|非ゼロ|0でない).*(?:座標|行と列)
 flatnonzero (?:非ゼロ|ゼロでない|0でない).*(?:平坦|一次元|1次元)
 argsort (?:整列|昇順|降順).*(?:位置|添字|インデックス)
-searchsorted (?:整列済|ソート済|昇順).*挿入
 unique (?:異なる値|一意|重複).*(?:出現回数|個数|頻度)
 setxor1d 対称差|片方だけ|どちらか一方
 isfinite (?:無限大|nan).*(?:両方|いずれも|どちらも).*(?:除外|除く|でない)
@@ -102,11 +118,6 @@ concatenate 軸.*連結
 intersect1d 共通部分
 isclose 誤差.*一致
 trunc 小数部.*切り捨て
-nanmax nan.*最大
-nanmin nan.*最小
-nansum nan.*(?:和|合計)
-nanmedian nan.*中央値
-nanstd nan.*標準偏差
 count_nonzero 非ゼロ.*数|ゼロ.*個数
 searchsorted 挿入位置|挿入.*添字
 argwhere 条件.*座標
@@ -146,18 +157,14 @@ savetxt テキスト.*保存|csv.*保存
 savez 複数.*保存
 random.default_rng 乱数.*初期|乱数.*シード
 linalg.matrix_rank 行列.*ランク|階数
-linalg.pinv 擬似逆|疑似逆
 linalg.qr qr分解
 
-argmax 最大.*(?:位置|添字|番号|インデックス|何列|何番)
-argmin 最小.*(?:位置|添字|番号|インデックス|何列|何番)
 argsort ソート.*(?:順序|添字|番号|インデックス)|並べ替え.*インデックス
 sort ソート|昇順|降順
 isclose 許容誤差|誤差.*比較|近いか
 allclose 全.*(?:近い|許容誤差|誤差)
 array_equal 完全一致|同じ形.*同じ値
 isnan nan.*(?:検出|調べ|判定)|欠損.*判定
-nanmean (?:nan|欠損).*平均
 isfinite 有限
 nonzero 非ゼロ|ゼロでない
 where 条件.*(?:選|置|切り替|抽出|満た)|真偽.*選
@@ -226,6 +233,24 @@ random.default_rng 乱数.*生成|乱数.*シード
 random.choice サンプリング|無作為|ランダム.*選
 """
 _WEB = """
+join 配列.*(?:(?:文字列に|区切り).*(?:連結|結合|まとめ)|(?:連結|結合|まとめ).*文字列に)
+concat 配列.*(?:連結|くっつけ|つなぎ合わ|結合し)|(?:複数|二つ|2つ).*配列.*まとめ
+getelementsbyclassname クラス.*(?:全て|すべて|複数|追随|一覧|一括)
+submit フォーム.*(?:直接|(?:検証|バリデーション)(?:せず|しない|を省|なし)).*送信
+requestsubmit (?:検証|バリデーション|ボタン).*フォーム.*送信|フォーム.*(?:検証|バリデーション).*送信
+reportvalidity (?:検証|入力).*エラー.*(?:ブラウザ|表示)|ブラウザ.*入力.*エラー.*表示
+checkvalidity フォーム.*(?:有効|妥当|正しい|検証結果)
+removeattribute 属性.*(?:取り除|削除|消す|外す)
+hasattribute 属性.*(?:付いている|持っている)
+replacewith 要素.*(?:他の|別の|新しい)要素.*(?:置き換|交換|置換)
+getselection 選択中.*(?:文字列|テキスト)|範囲選択.*取得
+addeventlistener イベント.*(?:一度だけ|1回だけ|登録|捕捉)
+stoppropagation 親.*(?:伝播|伝搬|バブリング).*止
+insertadjacenthtml html.*(?:挿入|差し込)|(?:直前|直後|隣接).*html
+queuemicrotask マイクロタスク|microtask
+domcontentloaded html.*解析.*(?:完了|終わ)|画像.*待たず.*(?:dom|html)
+create プロトタイプ.*(?:ない|なし|null|持たず)|指定.*プロトタイプ.*生成
+indexof 最初.*(?:出現|現れ).*(?:添字|位置|インデックス)|値.*最初の(?:添字|インデックス)
 copywithin (?:同じ配列|配列内|配列自身).*(?:コピー|複製)|(?:コピー|複製).*同じ配列
 fromcodepoint コードポイント(?:から|を文字|の列から)|符号位置から
 codepointat コードポイント|符号位置
@@ -419,7 +444,7 @@ domcontentloaded 読み込み.*完了|構築.*完了
 visibilitychange タブ.*非表示|ページ.*非表示
 clearinterval 定期.*停止|繰り返し.*停止
 randomuuid uuid
-getusermedia カメラ|マイク
+getusermedia カメラ|マイク(?!ロタスク)
 
 writetext クリップボード.*(?:書|コピー|送)
 readtext クリップボード.*(?:読|取得|貼)
@@ -512,7 +537,47 @@ _COPY_INTENT = re.compile(
     "(?:変更|破壊|上書き|更新)(?:せず|しな|せぬ)|(?:変え|壊さ|触ら|書き換え)(?:ず|ない|なく)"
     "|非破壊|(?:維持し|保持し|残し)たまま|元.*そのまま|新し[いく].*配列|コピー(?!せず|しな)|複製"
 )
+_ARRAY_ACTIONS = re.compile("逆順|反転|ソート|並べ替え|挿入|削除|置換|コピー|複製|変更|更新|上書き|破壊")
+_IN_PLACE = re.compile("その場で|(?<!非)破壊的に|直接(?:変更|更新|並べ替|ソート)|コピー(?:せず|しない)")
 _SINGLE_REPLACEMENT = re.compile("(?:要素|添字|インデックス|位置).*(?:差し替|置き換|置換|入れ替|変更する)")
+
+
+# Axis direction is the axis being partitioned, not the shape of each piece.
+_AXES = (
+    ("v", re.compile("行方向|縦方向|上下に|垂直方向|行ごと|行単位")),
+    ("h", re.compile("列方向|横方向|左右に|水平方向|列ごと|列単位")),
+    ("d", re.compile("奥行|深さ方向|第3軸|3番目の軸")),
+)
+_PARTIAL = re.compile("ソート(?:せず|しな)|並べ替え(?:ず|ない)|部分ソート|全体.*整列せず")
+_ORDER = re.compile("上位|下位|大きい方|小さい方|最大の|最小の|番目")
+_POSITION = re.compile("添字|位置|インデックス|番号")
+_MISSING = re.compile("nan|欠損|欠測|非数")
+_KEEP_MISSING = re.compile("無視しな|無視せず|除外しな|除外せず|除かず|除かない|含めたまま|そのまま伝播")
+_REDUCTIONS = frozenset("mean std var min max argmin argmax sum prod median quantile percentile cumsum cumprod".split())
+_NUMPY_OPERATIONS = re.compile("ソート|整列|分割|結合|連結|転置|変形|反転|除外|置換")
+
+
+def _numpy_terms(text: str) -> list[str]:
+    """Compose an operation with its axis, selection type and missing-value policy."""
+    partial = _PARTIAL.search(text) and _ORDER.search(text)
+    keep_missing = _KEEP_MISSING.search(text)
+    text = positive_text(text, _NUMPY_OPERATIONS)
+    matches = [name for name, pattern in _TABLES["numpy"] if pattern.search(text)]
+    if partial:
+        matches.insert(0, "argpartition" if _POSITION.search(text) else "partition")
+    elif not re.search("不均等|等分できな|割り切れな", text):
+        split = re.search("分割|分け|切り分|等分|分離", text)
+        stack = re.search("連結|結合|積み重|つなげ|繋げ", text)
+        if bool(split) != bool(stack):
+            for prefix, pattern in _AXES:
+                if pattern.search(text):
+                    matches.insert(0, prefix + ("split" if split else "stack"))
+                    break
+    # The index and its value are different outputs, including NaN-aware variants.
+    matches = [name for name in matches if name not in {"min", "max"} or "arg" + name not in matches]
+    if _MISSING.search(text) and not keep_missing and "nan_to_num" not in matches:
+        matches = ["nan" + name if name in _REDUCTIONS else name for name in matches]
+    return list(dict.fromkeys(matches))[:3]
 
 
 def api_terms(key: str, query: str) -> list[str]:
@@ -520,8 +585,15 @@ def api_terms(key: str, query: str) -> list[str]:
     if not table:
         return []
     text = unicodedata.normalize("NFKC", query).lower()
+    if key == "numpy":
+        return _numpy_terms(text)
+    # Do not propagate an unrelated DOM constraint to a later array operation.
+    clauses = re.split(r"[。;!?]|(?:属性|ノード|要素の色)[^、,]*[、,]", text)
+    scope = next((c for c in reversed(clauses) if _ARRAY_ACTIONS.search(c) or _COPY_INTENT.search(c)), "")
+    copying = bool(_COPY_INTENT.search(scope) and not _IN_PLACE.search(scope))
+    text = positive_text(text, _ARRAY_ACTIONS)
     matches = [name for name, pattern in table if pattern.search(text)]
-    if table is _TABLES["web"] and _COPY_INTENT.search(text):
+    if copying:
         matches = [_COPY_METHODS.get(name, name) for name in matches]
         array = re.search("配列|array|添字|インデックス", text)
         if array and _SINGLE_REPLACEMENT.search(text) and "copywithin" not in matches:
