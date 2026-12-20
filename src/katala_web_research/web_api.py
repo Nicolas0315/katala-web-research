@@ -4,6 +4,63 @@ import re
 import unicodedata
 
 _NUMPY = """
+vstack 縦.*積|行として.*重ね
+hstack 横.*積|列として.*重ね
+column_stack 列として.*結合
+dstack 奥行
+split 配列.*分割
+concatenate 軸.*連結
+intersect1d 共通部分
+isclose 誤差.*一致
+trunc 小数部.*切り捨て
+nanmax nan.*最大
+nanmin nan.*最小
+nansum nan.*(?:和|合計)
+nanmedian nan.*中央値
+nanstd nan.*標準偏差
+count_nonzero 非ゼロ.*数|ゼロ.*個数
+searchsorted 挿入位置|挿入.*添字
+argwhere 条件.*座標
+unravel_index 多次元.*添字|多次元.*インデックス
+take 添字.*取り出|添字.*選択
+delete 行.*削除|列.*削除
+insert 行.*挿入|列.*挿入
+append 末尾.*追加
+roll 循環|シフト
+rot90 90度|回転
+triu 上三角
+tril 下三角
+trace 対角.*和
+diagonal 対角.*取り出
+isinf 無限大
+sign 符号
+absolute 絶対値
+round 丸め|四捨五入
+floor 切り捨て
+ceil 切り上げ
+power べき乗
+sqrt 平方根
+prod 総積
+ptp 最大.*最小.*差
+argpartition 上位.*添字
+intersect1d 共通要素
+setdiff1d 差集合
+union1d 和集合
+isin 含まれ
+diff 隣.*差
+array_split 不均等|等分できない
+dstack 深さ.*結合
+moveaxis 軸.*移動
+broadcast_to ブロードキャスト.*形状
+vectorize 関数.*ベクトル化
+frombuffer バッファ
+savetxt テキスト.*保存|csv.*保存
+savez 複数.*保存
+random.default_rng 乱数.*初期|乱数.*シード
+linalg.matrix_rank 行列.*ランク|階数
+linalg.pinv 擬似逆|疑似逆
+linalg.qr qr分解
+
 argmax 最大.*(?:位置|添字|番号|インデックス|何列|何番)
 argmin 最小.*(?:位置|添字|番号|インデックス|何列|何番)
 argsort ソート.*(?:順序|添字|番号|インデックス)|並べ替え.*インデックス
@@ -47,7 +104,7 @@ dot 内積
 cross 外積
 einsum アインシュタイン
 fft.fft フーリエ
-eye 単位行列
+eye 単位行列|対角.*(?:1|一)
 diag 対角
 zeros_like 同じ形.*(?:ゼロ|0)
 ones_like 同じ形.*(?:すべて|全部|全て).*1
@@ -83,6 +140,82 @@ random.default_rng 乱数.*生成|乱数.*シード
 random.choice サンプリング|無作為|ランダム.*選
 """
 _WEB = """
+finally 後処理|成功.*失敗.*共通|必ず実行
+catch 例外.*捕|失敗.*処理
+then 成功.*処理
+resolve 解決済み
+reject 拒否された
+appendchild 親.*最後|末尾.*移動
+insertbefore 前に挿入
+replacechild 子.*置き換
+setattribute 属性.*(?:設定|変更|追加)
+getattribute 属性.*(?:取得|読み)
+removeattribute 属性.*削除
+hasattribute 属性.*(?:持|存在)
+cleartimeout タイマー.*取り消|settimeout.*取り消
+join 区切り.*連結
+flatmap 平坦.*変換
+tosorted 元の配列.*(?:並べ替|ソート)
+findlast 末尾.*検索
+with 元の配列.*置き換
+indexof 添字.*検索
+getelementsbyclassname クラス名.*要素
+getelementsbytagname タグ名.*取得
+toggle クラス.*切り替
+scrollby 相対.*スクロール
+scrollintoview スクロール.*要素
+addeventlistener 一度だけ.*イベント|イベント.*一度だけ
+target イベント.*発生元
+currenttarget ハンドラ.*登録.*要素
+gettime ミリ秒.*取得
+toisostring iso.*形式
+format ロケール
+btoa base64.*エンコード
+atob base64.*デコード
+at 負の添字|負のインデックス|末尾から数
+getcomputedstyle 適用.*スタイル|計算済み|計算後のスタイル
+scrollintoview スクロール.*表示|表示領域.*スクロール
+scrollto スクロール.*位置
+matchall 正規表現.*全|すべてのマッチ
+toreversed 変更せず.*逆順|逆順.*コピー
+tosorted 変更せず.*ソート|破壊.*ソート|元.*変えず.*並べ替
+reverse 逆順|反転
+indexof 最初.*出現|位置.*検索
+lastindexof 最後.*出現
+findlastindex 最後.*インデックス
+findlast 最後.*条件|条件.*最後
+flatmap 平坦.*変換|変換.*平坦
+reduceright 右.*畳み
+from 配列風|配列のような|配列に変換
+assign 浅いコピー|プロパティ.*コピー
+defineproperty プロパティ.*定義
+getprototypeof プロトタイプ.*取得
+seal 封印
+searchparams url.*検索パラメータ
+decodeuricomponent デコード
+encodeuricomponent パーセントエンコード|url.*エンコード
+parseint 整数.*変換|基数
+parsefloat 浮動小数点
+tofixed 小数点.*桁
+random 乱数
+now 経過時間|高精度.*時刻
+requestfullscreen 全画面|フルスクリーン
+fetch http.*リクエスト|サーバーから取得
+postmessage ウィンドウ間|別のウィンドウ
+dispatchevent イベント.*発火|イベント.*送出
+customevent カスタムイベント
+appendchild 子ノード.*追加
+removechild 子ノード.*削除
+clonenode ノード.*複製
+textcontent テキスト.*取得|テキスト.*設定
+innerhtml html.*挿入
+keydown キー.*押
+domcontentloaded 読み込み.*完了|構築.*完了
+visibilitychange タブ.*非表示|ページ.*非表示
+clearinterval 定期.*停止|繰り返し.*停止
+randomuuid uuid
+getusermedia カメラ|マイク
+
 writetext クリップボード.*(?:書|コピー|送)
 readtext クリップボード.*(?:読|取得|貼)
 setinterval 一定間隔|定期的|秒ごと|秒毎
@@ -159,7 +292,10 @@ round 四捨五入
 
 
 def _compile(spec: str) -> list[tuple[str, re.Pattern[str]]]:
-    return [(name, re.compile(pattern)) for name, pattern in (line.split() for line in spec.strip().splitlines())]
+    return [
+        (name, re.compile(pattern))
+        for name, pattern in (line.split() for line in spec.strip().splitlines() if line.strip())
+    ]
 
 
 _TABLES = {"numpy": _compile(_NUMPY), "web": _compile(_WEB)}

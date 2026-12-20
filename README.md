@@ -332,3 +332,23 @@ python -m katala_web_research.dense /absolute/path/to/archive.sqlite "$KWR_E5_DI
 既定の31係数は同梱しています。`KWR_E5_DIR/weights.json` に同じ順序の数値配列を置くと
 上書きできます。文書の更新後は索引を再構築して検索プロセスを再起動してください。
 索引は本文由来のデータを含みます。アーカイブと同様に管理してください。
+
+### 公式コマンドの説明と多言語 Cross-Encoder（任意）
+
+上の E5 索引を作った後、同じアーカイブを指定します。Git・Cargo・Docker の公式マニュアルが
+収録されている場合に説明を抽出し、コマンド名・説明・日本語の別表現で検索できるようにします。
+2本目のコマンドは文書索引を変更せず commands.npz を追加します。元に戻すには commands.json と commands.npz を
+検索用ディレクトリから退避し、検索プロセスを再起動してください。
+
+```sh
+python -m katala_web_research.cli_index /absolute/path/to/archive.sqlite "$KWR_E5_DIR"
+python -m katala_web_research.command_vectors "$KWR_E5_DIR"
+```
+
+[多言語 mMARCO MiniLM の固定版](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1/tree/1427fd652930e4ba29e8149678df786c240d8825)
+の tokenizer.json と onnx/model_qint8_arm64.onnx を同じディレクトリの直下に置き、
+その絶対パスを KWR_CROSS_DIR に指定して検索プロセスを再起動します。
+Apple Silicon で検証しました。E5で候補が得られた検索について、上位のスコア差に応じて
+最大2、4、7件を選び、質問と文書を合わせて48トークン以内で評価します。
+この変数を未設定にすると再評価を省略します。モデルの読み込みに失敗した場合は
+警告付きで元の順位を返します。各モデルはローカルCPUで動作します。
