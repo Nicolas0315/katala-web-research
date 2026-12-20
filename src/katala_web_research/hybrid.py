@@ -89,6 +89,18 @@ class Index:
             self.matrix = data["vectors"]
         if self.matrix.shape != (len(self.urls), 384) or self.urls != sorted(self.urls):
             raise ValueError("Invalid vector index")
+        self.page_model = None
+        if alternate := os.getenv("KWR_PAGE_MODEL_DIR"):
+            page_dir = Path(alternate)
+            with np.load(page_dir / "index.npz", allow_pickle=False) as index:
+                matrix = index["vectors"]
+                if index["urls"].tolist() != self.urls or matrix.shape != (len(self.urls), 768):
+                    raise ValueError("Incompatible page vector index")
+            try:
+                self.page_model = Encoder(page_dir)
+            except Exception as exc:
+                raise ValueError("Cannot initialize page encoder") from exc
+            self.matrix = matrix
         sections = directory / "sections.npz"
         self.sections = None
         self.section_warning = False
@@ -135,7 +147,8 @@ class Index:
         if start == end:
             return [], {}
         vector = self.model.encode(["query: " + query])[0]
-        scores = self.matrix[start:end] @ vector
+        page_vector = self.page_model.encode(["query: " + query])[0] if self.page_model else vector
+        scores = self.matrix[start:end] @ page_vector
         similarities = {self.urls[start + i]: float(scores[i]) for i in scores.argsort()[::-1]}
         shortlist = list(similarities)[:36]
         if self.command_matrix is not None and key in {"docker", "git", "cargo"}:
