@@ -120,3 +120,22 @@ class IntentTests(unittest.TestCase):
         ):
             with self.subTest(question=question):
                 self.assertEqual(profile("JavaScriptで" + question)[2][0], method)
+
+    def test_follow_up_does_not_erase_array_operation(self):
+        query = "JavaScriptで元の配列を変更せずにソートする。方法を知りたい"
+        self.assertEqual(profile(query)[2][0], "tosorted")
+
+    def test_extremum_positions_precede_values(self):
+        for noun, op in (("最大", "max"), ("最小", "min")):
+            for qualifier, prefix in (("", ""), ("NaNを無視して", "nan")):
+                for kind in ("位置", "添字", "インデックス"):
+                    query = f"NumPyで{qualifier}{noun}の値の{kind}を求める"
+                    with self.subTest(query=query):
+                        self.assertEqual(profile(query)[2][0], prefix + "arg" + op)
+                        self.assertNotIn(prefix + op, profile(query)[2])
+
+    def test_negated_ongoing_states(self):
+        query = "Dockerで停止していないコンテナを一覧表示"
+        self.assertEqual(operations.docker_target(query), "container/ls")
+        self.assertTrue(operations.read_only("Gitで変更していないファイルを一覧表示"))
+        self.assertFalse(operations.read_only("Dockerで停止していないコンテナを一覧から選択し削除する"))

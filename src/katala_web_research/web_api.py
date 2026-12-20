@@ -14,8 +14,8 @@ fft.fftfreq フーリエ.*周波数|周波数ビン
 diff (?:隣接|隣り合う|隣同士).*(?:引き算|差を取)|階差
 cumprod 累積積|累積乗算|累積.*掛け
 cumsum 累計|累積(?:和|合計)|順に足し
-argmax 最大.*(?:場所|何行|何番目)|一番大き.*(?:位置|番号|添字)
-argmin 最小.*(?:場所|何行|何番目)|一番小さ.*(?:位置|番号|添字)
+argmax 最大.*(?:場所|何行|何番|位置|添字|番号|インデックス|何列)|一番大き.*(?:位置|番号|添字)
+argmin 最小.*(?:場所|何行|何番|位置|添字|番号|インデックス|何列)|一番小さ.*(?:位置|番号|添字)
 std 標準偏差|標準へんさ
 mean 算術平均|相加平均
 prod 全要素.*(?:積を|掛け)|総乗
@@ -159,8 +159,6 @@ random.default_rng 乱数.*初期|乱数.*シード
 linalg.matrix_rank 行列.*ランク|階数
 linalg.qr qr分解
 
-argmax 最大.*(?:位置|添字|番号|インデックス|何列|何番)
-argmin 最小.*(?:位置|添字|番号|インデックス|何列|何番)
 argsort ソート.*(?:順序|添字|番号|インデックス)|並べ替え.*インデックス
 sort ソート|昇順|降順
 isclose 許容誤差|誤差.*比較|近いか
@@ -575,6 +573,8 @@ def _numpy_terms(text: str) -> list[str]:
                 if pattern.search(text):
                     matches.insert(0, prefix + ("split" if split else "stack"))
                     break
+    # The index and its value are different outputs, including NaN-aware variants.
+    matches = [name for name in matches if name not in {"min", "max"} or "arg" + name not in matches]
     if _MISSING.search(text) and not keep_missing and "nan_to_num" not in matches:
         matches = ["nan" + name if name in _REDUCTIONS else name for name in matches]
     return list(dict.fromkeys(matches))[:3]
@@ -588,7 +588,8 @@ def api_terms(key: str, query: str) -> list[str]:
     if key == "numpy":
         return _numpy_terms(text)
     # Do not propagate an unrelated DOM constraint to a later array operation.
-    scope = re.split(r"[。;!?]|(?:属性|ノード|要素の色)[^、,]*[、,]", text.rstrip("。;!? \t\n"))[-1]
+    clauses = re.split(r"[。;!?]|(?:属性|ノード|要素の色)[^、,]*[、,]", text)
+    scope = next((c for c in reversed(clauses) if _ARRAY_ACTIONS.search(c) or _COPY_INTENT.search(c)), "")
     copying = bool(_COPY_INTENT.search(scope) and not _IN_PLACE.search(scope))
     text = positive_text(text, _ARRAY_ACTIONS)
     matches = [name for name, pattern in table if pattern.search(text)]
