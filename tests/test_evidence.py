@@ -59,3 +59,15 @@ class EvidenceTests(unittest.TestCase):
             np.savez(path, urls=urls, centers=centers[:2])
             with self.assertRaises(ValueError):
                 Prototypes(path)
+
+    def test_explicit_manual_survives_lookup(self):
+        for command in ("stop", "rmi", "disconnect", "leave"):
+            with self.subTest(command=command):
+                url = f"https://docs.docker.com/reference/cli/docker/{command}/"
+                hits = [SearchResult(title=command, url=url, score=5)]
+                operations.apply(f"docker {command} のオプションを確認", hits)
+                self.assertEqual([h.url for h in hits], [url])
+
+    def test_stopped_container_lookup(self):
+        self.assertEqual(operations.docker_target("Dockerで停止したコンテナを一覧表示"), "container/ls")
+        self.assertFalse(operations.read_only("Dockerで一覧から選んだコンテナを停止したい"))

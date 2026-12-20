@@ -11,7 +11,7 @@ _LOOKUP = re.compile(
     re.ASCII,
 )
 _CHANGE = re.compile(
-    r"削除|消去|掃除|消す|取り除|片付|破棄|整理|初期化|消した|クリア|元に戻|アンインストール|取り下げ|撤回|強制|変更した|停止した|\b(?:prune|rm|clean|reset|down|yank|uninstall|remove|kill)\b",
+    r"削除|消去|掃除|消す|取り除|片付|破棄|整理|初期化|消した|クリア|元に戻|アンインストール|取り下げ|撤回|強制|変更した|停止したい|停止する|停止して|停止させ|\b(?:prune|rm|rmi|clean|reset|down|yank|uninstall|remove|kill|stop|disconnect|leave|filter-branch)\b",
     re.ASCII,
 )
 _BLOCKED = {
