@@ -76,6 +76,8 @@ def docker_target(query: str) -> str:
         if label == intent.target:
             if re.search("詳細|保存先|保存場所|マウント|アドレス|メタデータ|設定値|環境変数|ラベル", q):
                 return kind + "/inspect"
+            if re.search(r"(?:だけ|のみ|すべて|全て)(?:を|が|は)?(?:探|見つけ|見付け|洗い出|絞り込)", q):
+                return kind + "/ls"
             if re.search(label + r"\s*(?:の?名前|名|の?id)?(?:を|の|は|が)?\s*(?:一覧|列挙|リスト|名前だけ|すべて表示)", q):
                 return kind + "/ls"
     return ""

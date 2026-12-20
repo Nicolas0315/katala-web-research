@@ -1,5 +1,6 @@
 """Local technical vocabulary and product-scoped document retrieval."""
 
+import os
 import re
 import unicodedata
 from functools import lru_cache
@@ -9,6 +10,7 @@ from .archive import Archive
 from .concepts import concepts
 from .domain_terms import domain_terms
 from .models import SearchResult
+from .technical import terms
 
 IDENT = re.compile(r"[a-zA-Z][a-zA-Z0-9]*(?:[._-][a-zA-Z0-9]+)*")
 PRODUCTS = {
@@ -383,8 +385,12 @@ def identifiers(query: str) -> list[str]:
     return list(dict.fromkeys(IDENT.findall(unicodedata.normalize("NFKC", query))))[:12]
 
 
-@lru_cache(maxsize=128)
 def profile(query: str) -> tuple[str, list[str], list[str]]:
+    return _profile(query, os.getenv("KWR_TRANSLATE") != "0")
+
+
+@lru_cache(maxsize=128)
+def _profile(query: str, translate: bool) -> tuple[str, list[str], list[str]]:
     tokens = identifiers(query)
     products = {s.lower().split(".")[0] for s in tokens}
     key = next((k for k in PRODUCTS if k in products or (k == "ブラウザ" and k in query)), "")
@@ -402,6 +408,8 @@ def profile(query: str) -> tuple[str, list[str], list[str]]:
     # Prefer longer compounds, e.g. クエリパラメータ over a generic substring.
     matches = sorted((ja for ja in LEXICON if ja in query), key=len, reverse=True)
     inferred = specific or list(dict.fromkeys(LEXICON[ja] for ja in matches))[:5]
+    if translate and (technical := terms(key, query)):
+        inferred = list(dict.fromkeys(technical + inferred))[:6]
     return key, tokens, inferred
 
 
@@ -411,6 +419,14 @@ def expand(query: str) -> list[str]:
     positions = {en: query.index(ja) for ja, en in LEXICON.items() if ja in query}
     translations = sorted(translations, key=lambda term: positions.get(term, len(query)))
     variants = [query, " ".join(words)]
+    if os.getenv("KWR_TRANSLATE") != "0" and translations and re.search("[ぁ-龥]", query):
+        # Append qualifiers from non-overlapping compounds missing in primary intent.
+        rest = query
+        for ja in sorted((j for j in LEXICON if j in query), key=len, reverse=True):
+            if ja in rest and len(translations) < 7:
+                rest = rest.replace(ja, " ")
+                if LEXICON[ja] not in translations:
+                    translations.append(LEXICON[ja])
     if translations:
         variants.append(" ".join(dict.fromkeys(words + translations)))
     return list(dict.fromkeys(v for v in variants if v))

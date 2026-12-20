@@ -5,6 +5,12 @@ from katala_web_research.japanese import profile
 
 
 class IntentTests(unittest.TestCase):
+    def test_discovery_is_a_lookup_unless_followed_by_a_change(self):
+        for query in ("Dockerで停止中のコンテナだけを見つけたい", "Dockerでコンテナのみを探したい"):
+            self.assertTrue(operations.read_only(query))
+            self.assertEqual(operations.docker_target(query), "container/ls")
+            self.assertFalse(operations.read_only(query + "。見つけたら削除する"))
+
     def test_negated_change_and_passive_state(self):
         for query in (
             "Dockerの停止したコンテナを列挙する",

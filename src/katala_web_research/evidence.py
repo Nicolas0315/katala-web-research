@@ -76,6 +76,9 @@ def query_terms(query: str) -> dict[str, float]:
         if ja in query:
             for word in tokens(en):
                 weights.setdefault(word, 0.40)
+    if os.getenv("KWR_TRANSLATE") != "0":
+        for word in tokens(" ".join(profile(query)[2][:3])):
+            weights[word] = max(weights.get(word, 0), 0.65)
     return weights
 
 
