@@ -73,6 +73,12 @@ savetxt テキスト.*保存
 loadtxt テキスト.*読
 """,
     "kubernetes": """
+controller コントローラ.*(?:状態|調整|制御ループ)|制御ループ
+garbage-collection (?:イメージ|コンテナ).*(?:自動削除|自動回収|ガベージ)|kubelet.*(?:削除|回収)
+runtime-class (?:コンテナ)?ランタイム.*(?:選択|指定|切り替|使い分)|runtimeclass
+dynamic-provisioning (?:pvc|ストレージ|永続ボリューム).*自動.*(?:確保|作成|用意|割り当て|割当)|動的プロビジョニング
+node-pressure-eviction (?:ディスク|メモリ|資源|リソース).*(?:圧迫|不足|枯渇).*(?:退避|追い出|排除|退去|立ち退|evict)
+pod-disruption-budget (?:メンテナンス|自発的|計画).*(?:最低|可用性|中断|停止数)
 storage-classes storageclass|バインド.*遅|遅延バインド
 network-policies (?:外向き|内向き|受信|送信|通信).*(?:拒否|遮断|許可)
 labels ラベル.*(?:条件|一致|絞り込|値|集合)|セレクタ.*集合
@@ -109,7 +115,6 @@ projected-volumes projected|ボリューム.*まとめ
 volume-snapshots スナップショット
 dynamic-provisioning 動的プロビジョニング
 storage-classes ストレージクラス
-runtime-class runtimeclass
 endpoint-slices endpointslice|エンドポイントスライス
 dual-stack デュアルスタック|ipv4.*ipv6
 service nodeport|loadbalancer|externalname|clusterip
@@ -164,6 +169,15 @@ topology-spread-constraints トポロジ
 pod-security-standards セキュリティ標準
 """,
     "fastapi": """
+query-params-str-validations クエリ.*(?:非推奨|隠す|正規表現|制約|検証)
+body-multiple-params モデル.*(?:一緒|単独|同時).*ボディ|ボディ.*(?:モデルと|複数の値)
+sub-dependencies 依存.*(?:再利用|キャッシュ|再計算|毎回|入れ子)
+metadata タグ.*(?:説明|外部|リンク|順番)
+custom-response (?:ファイル|ダウンロード).*(?:ダウンロード|ファイル名|添付)
+custom-request-and-route 独自.*ルートクラス|カスタム.*(?:リクエスト|ルート)|apiroute
+additional-responses 追加.*(?:レスポンス|応答)|(?:別の|複数の|異なる).*ステータスコード|(?:4[0-9]{2}|5[0-9]{2}).*(?:openapi|モデル|スキーマ|文書)
+response-status-code (?:成功|作成時|既定).*ステータスコード
+response-directly (?:応答|レスポンス|response).*直接返
 extra-models 複数.*モデル|モデル.*組み合わせ|union
 response-model 出力.*制限|レスポンス.*除外
 body-multiple-params 複数.*ボディ|ボディ.*複数
@@ -262,6 +276,13 @@ header-params ヘッダ
 background-tasks 応答.*後
 """,
     "nginx": """
+core (?:相対|絶対).*リダイレクト|リダイレクト.*(?:相対|絶対|ポート番号)
+proxy (?:上流|転送先|バックエンド|応答).*cookie|cookie.*(?:ドメイン|パス|書き換え)
+log アクセスログ.*(?:エスケープ|形式|json|書式)
+geoip 国別|国コード|(?:ip|接続元|送信元).*(?:国を|国名|都市名|地理)
+realip (?:プロキシ|転送).*元のip|信頼.*(?:プロキシ|ip)|実際の.*ipアドレス
+limit_conn 同時接続.*(?:制限|上限)
+limit_req (?:秒|分)間.*リクエスト|リクエスト.*(?:頻度|レート|毎秒)
 gunzip 解凍|圧縮.*展開
 v2 http/2|http2
 v3 http/3|quic
@@ -300,7 +321,6 @@ stub_status ステータス|稼働|アクティブ
 split_clients 割合|a/b|パーセント
 mirror ミラー|リクエスト.*(?:複製|コピー)
 index 既定.*ファイル|デフォルト.*ファイル|インデックスファイル
-geoip 国別|国コード
 geo アドレス.*変数|ip.*地域
 referer 直リンク|リファラ
 secure_link 有効期限.*url|署名.*url
@@ -334,6 +354,12 @@ autoindex 一覧
 access 拒否|許可
 """,
     "linux": """
+vm メモリ.*(?:最低限|最低量|空けて|最低空き)|min_free_kbytes
+ksm ksm|同一.*メモリページ|メモリ.*重複排除
+serial-console シリアル.*(?:ポート|コンソール)|コンソール.*シリアル
+user (?:ユーザ|uid).*名前空間.*(?:数|制限|上限)|max_.*_namespaces
+kernel ホスト名|ドメイン名.*sysctl|sysctl.*(?:pid|ドメイン名|ホスト)
+vm sysctl.*(?:スワップ|仮想メモリ|ダーティ)|スワップ.*積極
 net ソケット.*バッファ|ネットワーク.*(?:受信|送信|既定)
 overcommit-accounting オーバーコミット|コミット.*メモリ
 numa ノード.*メモリ
@@ -410,6 +436,36 @@ oom メモリ不足
 proc procfs
 """,
     "python": r"""
+inspect (?:関数|クラス|メソッド).*ソース|ソースコード.*(?:表示|読|取り出|調べ)
+string (?:ascii|英字|英数字|記号).*(?:定数|一覧|文字集合)|文字列.*テンプレート
+numbers (?:有理数|実数|複素数|数値).*抽象|数値.*クラス階層
+fractions 分数|有理数.*(?:計算|表現|近似)|分子.*分母
+textwrap (?:文章|テキスト|文字列).*(?:省略|指定幅|行幅|切り詰め)|省略記号
+timeit (?:計測|処理時間).*(?:繰り返|ガベージ|比較|計測)|(?:処理時間|速度).*測定
+gc ガベージコレク|循環参照.*回収
+reprlib 表現.*省略|長い.*repr
+statistics 調和平均|幾何平均|最頻値|中央値|標準偏差
+dis バイトコード.*(?:解析|表示|逆アセンブル)
+ast 抽象構文木|式.*安全.*評価
+graphlib トポロジカル|依存順|依存関係.*(?:順序|順番|並べ|ソート|循環)|有向非巡回
+collections.abc 抽象基底.*(?:コンテナ|コレクション)|\b(?:mapping|mutablemapping|sequence|iterable|iterator)\b.*(?:実装|要件|条件|抽象|判定)
+importlib (?:動的|モジュール名|文字列).*インポート|モジュール.*(?:再読み込|再ロード|動的.*読)|インポート.*(?:動的|キャッシュ)
+abc 抽象基底|抽象メソッド
+contextvars コンテキスト変数|タスクごと.*変数
+contextlib コンテキストマネージャ.*(?:実装|作成|生成|デコレータ)|例外.*抑制
+weakref 弱参照
+tracemalloc メモリ.*(?:割り当て|割り当て元|割当|リーク).*調|メモリ使用.*追跡
+pdb ブレークポイント|ステップ実行|対話.*デバッグ
+traceback スタックトレース|トレースバック
+warnings 警告.*(?:抑制|無視|フィルタ|例外)
+logging.handlers ログ.*(?:ローテーション|日替わり|世代)
+tomllib toml.*(?:解析|読み込|パース)
+zoneinfo iana|タイムゾーン.*(?:都市|データベース|夏時間)
+ipaddress ipアドレス.*(?:範囲|判定|検証|ネットワーク)|サブネット
+unicodedata unicode.*(?:正規化|カテゴリ|文字名)|文字.*正規化
+difflib 文字列.*(?:類似度|差分)|近い候補
+heapq 優先度付きキュー|ヒープキュー|(?:最小|最大).*上位
+bisect 二分探索|ソート済み.*挿入
 operator itemgetter|attrgetter|methodcaller|演算子.*関数
 calendar うるう年|閏年|カレンダー|月.*日数|月曜.*始
 unicodedata nfk[cd]|unicode.*正規化|全角.*半角
@@ -429,7 +485,6 @@ tarfile tarファイル
 configparser iniファイル
 tomllib toml
 enum 列挙型
-graphlib トポロジカル
 traceback スタックトレース
 types 動的.*クラス.*生成
 functools 引数.*固定|メモ化|全順序
@@ -549,10 +604,11 @@ def concepts(key: str, query: str) -> list[str]:
         key = "mdn"
     if key == "k8s":
         key = "kubernetes"
-    return [
+    matches = (
         term
         for line in _RULES.get(key, "").splitlines()
         if line
         for term, pattern in [line.split(" ", 1)]
         if re.search(pattern, query, re.I | re.ASCII)
-    ][:3]
+    )
+    return list(dict.fromkeys(matches))[:3]
