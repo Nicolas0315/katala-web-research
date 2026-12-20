@@ -24,7 +24,7 @@ percentile パーセンタイル|百分位
 quantile 分位
 median 中央値
 std 標準偏差
-var 分散
+var (?<!共)分散
 average 重み.*平均|加重平均
 mean 平均
 cumsum 累積和|累積合計

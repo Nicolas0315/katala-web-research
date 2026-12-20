@@ -81,7 +81,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         candidates, scores = index.candidates(db, query)
                         if candidates:
                             groups.append(candidates)
-                            groups.append(symbols.find(db,query))
+                            groups.append(symbols.find(db, query))
                     except (ImportError, OSError, ValueError, RuntimeError, KeyError):
                         warnings.append("Semantic index unavailable")
                 groups.append(
@@ -103,15 +103,20 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     except (OSError, HTTPException, ValueError, KeyError, TypeError):
         warnings.append("Local RustXNG unavailable")
     hits = fuse(groups, matches)
-    if scores:
-        index.rank(query, hits, matches, scores)
     # Only an operator-configured, separate endpoint may forward the original query.
-    fallback = bool(external_port and (not hits or all(h.metadata["source_count"] < 2 for h in hits)))
+    # Semantic and identifier matches also come from the same SQLite archive.
+    def corroborated(hit: SearchResult) -> bool:
+        engines = hit.metadata["engine_ranks"]
+        return "rustxng" in engines and bool({"semantic", "identifier", "archive"}.intersection(engines))
+
+    fallback = bool(external_port and not any(map(corroborated, hits)))
     if external_port and fallback:
         try:
             hits = fuse(groups + [fetch(external_port, query, True)], matches)
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
+    if scores:
+        index.rank(query, hits, matches, scores)
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )

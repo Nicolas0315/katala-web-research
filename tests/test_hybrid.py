@@ -51,3 +51,33 @@ class HybridTests(unittest.TestCase):
             hits = find(db, "KubernetesのownerReferencesとは")
             self.assertEqual([h.url for h in hits], ["https://kubernetes.io/doc"])
         self.assertIn("configparser", profile("PythonのINIファイル")[2])
+
+    def test_covariance(self):
+        self.assertEqual(profile("NumPyで共分散を計算")[2][0], "cov")
+        self.assertEqual(profile("NumPyで分散を計算")[2][0], "var")
+
+    @patch.dict(os.environ, KWR_E5_DIR="model")
+    @patch.object(rustxng, "fetch", return_value=[])
+    @patch.object(hybrid, "load")
+    def test_fallback_and_final_ranking(self, load, fetch):
+        url = "https://git-scm.com/docs/git-add"
+        hit = SearchResult(url=url, title="git-add", source="semantic", rank=1)
+        load.return_value.candidates.return_value = ([hit], {url: 0.9})
+
+        def mark(query, hits, matches, scores):
+            hits[0].score = 42
+
+        load.return_value.rank.side_effect = mark
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "db"
+            with rustxng.closing(Archive(path)) as db:
+                db.upsert_page(PageSnapshot(url, "git-add", "example", "test", "2026"))
+            with patch.object(rustxng, "headings", return_value=[]):
+                result = rustxng.search("Gitの質問", 1, path, 2)
+                self.assertTrue(result["external_attempted"])
+                self.assertEqual(result["results"][0]["score"], 42)
+            result = rustxng.search("Git add", 1, path, 2)
+            self.assertTrue(result["external_attempted"])
+            self.assertEqual(result["results"][0]["score"], 42)
+            fetch.return_value = [SearchResult(url=url, title="git-add", source="rustxng")]
+            self.assertFalse(rustxng.search("Git add", 1, path, 2)["external_attempted"])
