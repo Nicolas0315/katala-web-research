@@ -14,6 +14,7 @@ from .archive import Archive
 from .concepts import concepts
 from .japanese import PRODUCTS, profile
 from .models import SearchResult
+from .prototypes import Prototypes
 from .rank import _dedupe_key
 from .sections import SectionIndex
 
@@ -96,6 +97,14 @@ class Index:
                 self.sections = SectionIndex(sections, self.urls)
             except (ValueError, OSError, KeyError, IndexError, EOFError, zipfile.BadZipFile):
                 self.section_warning = True
+        prototypes = directory / "prototypes.npz"
+        self.prototypes = None
+        self.prototype_warning = False
+        if prototypes.is_file() and os.getenv("KWR_PROTOTYPES") != "0":
+            try:
+                self.prototypes = Prototypes(prototypes)
+            except (ValueError, OSError, KeyError, TypeError, EOFError, zipfile.BadZipFile):
+                self.prototype_warning = True
         self.command_urls: list[str] = []
         self.command_matrix = None
         commands = directory / "commands.npz"
@@ -128,7 +137,7 @@ class Index:
         vector = self.model.encode(["query: " + query])[0]
         scores = self.matrix[start:end] @ vector
         similarities = {self.urls[start + i]: float(scores[i]) for i in scores.argsort()[::-1]}
-        shortlist = list(similarities)[:24]
+        shortlist = list(similarities)[:36]
         if self.command_matrix is not None and key in {"docker", "git", "cargo"}:
             # Preserve the complete document shortlist. Score a second view only
             # for commands that exist in both indexes and in the current archive.
@@ -142,10 +151,14 @@ class Index:
                     shortlist.append(cmd)
                 similarities[cmd] = max(similarities[cmd], float(extra[i]))
                 count += 1
-                if count >= 8:
+                if count >= 12:
                     break
             similarities = dict(sorted(similarities.items(), key=lambda pair: -pair[1]))
         passages = self.sections.best(vector, start, end) if self.sections is not None else {}
+        learned = self.prototypes.best(vector, prefix) if self.prototypes is not None else {}
+        for url in learned:
+            if url in similarities and url not in shortlist:
+                shortlist.append(url)
         for url in passages:
             if url not in shortlist:
                 shortlist.append(url)
@@ -157,6 +170,8 @@ class Index:
             ).fetchone()
             if row:
                 hit = SearchResult(title=row[0], url=url, snippet=row[1], source="semantic", rank=len(hits) + 1)
+                if url in learned:
+                    hit.metadata["prototype_cosine"] = round(learned[url], 6)
                 if url in passages:
                     hit.metadata.update(section_start=lo, section_end=hi, section_cosine=round(cosine, 6))
                 hits.append(hit)
@@ -170,6 +185,7 @@ class Index:
         key, words, hints = profile(query)
         symbols = [w.lower() for w in words if w.lower() not in PRODUCTS]
         translated = concepts(key, query)
+        term_peak = max((float(h.metadata.get("term_score", 0)) for h in hits), default=0.0)
         section_scores = sorted(
             (float(h.metadata["section_cosine"]) for h in hits if "section_cosine" in h.metadata), reverse=True
         )
@@ -184,6 +200,12 @@ class Index:
                 order.get(hit.url, 9999),
             )
             hit.score = sum(a * b for a, b in zip(x, self.weights, strict=True))
+            if "prototype_cosine" in hit.metadata:
+                hit.score += min(6.0, max(0.0, float(hit.metadata["prototype_cosine"]) - 0.22) * 16)
+            if os.getenv("KWR_TERM_BOOST") != "0" and term_peak and "term_score" in hit.metadata:
+                term = float(hit.metadata["term_score"])
+                rank = hit.metadata["engine_ranks"].get("sparse", 16)
+                hit.score += min(4.0, term_peak / 9) * (term / term_peak) ** 2 / rank**0.3
             if "section_cosine" in hit.metadata:
                 cosine = float(hit.metadata["section_cosine"])
                 r = section_scores.index(cosine) + 1
@@ -195,6 +217,21 @@ class Index:
             path = unquote(hit.url).lower().rstrip("/").removesuffix(".html")
             leaf = path.split("/")[-1].removeprefix("git-").removeprefix("numpy.")
             if hit.url.startswith("https://" + PRODUCTS[key]):
+                if key in ("mdn", "javascript", "ブラウザ"):
+                    # A method with the right name on a different receiver is not an exact match.
+                    if "/global_objects/" in path:
+                        if "文字列" in query and "配列" not in query and "/string/" in path:
+                            hit.score += 1.8
+                        if "配列" in query and "文字列" not in query and "/string/" in path:
+                            hit.score -= 2
+                        if "/typedarray/" in path and "型付き" not in query:
+                            hit.score -= 1.5
+                    if "/web/api/" in path and re.search("要素|ノード|ブラウザ|画面|ウィンドウ|イベント", query):
+                        hit.score += 1.4
+                if key == "rust" and "/std/" in path and not any(t in query for t in ("::", "標準ライブラリ")):
+                    hit.score -= 1.0
+                if key in ("kubernetes", "k8s") and "/concepts/" in path and path.count("/") <= 6:
+                    hit.score -= 1.1
                 if "identifier" in hit.metadata["engine_ranks"]:
                     hit.score += 1.8 / math.sqrt(hit.metadata["engine_ranks"]["identifier"])
                 if key == "docker" and "/reference/cli/docker/" in path:

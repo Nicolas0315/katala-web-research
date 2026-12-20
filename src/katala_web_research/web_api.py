@@ -4,6 +4,51 @@ import re
 import unicodedata
 
 _NUMPY = """
+linalg.cond 条件数|条件の悪さ
+linalg.slogdet 行列式.*(?:対数|符号)|対数行列式
+linalg.eigh (?:対称|エルミート).*固有
+linalg.eigvals 固有値.*(?:だけ|のみ)
+linalg.matrix_power 行列.*(?:累乗|べき乗)
+linalg.cholesky コレスキー|cholesky
+linalg.tensorsolve テンソル.*連立
+ravel_multi_index (?:座標|多次元.*(?:添字|インデックス)).*(?:一次元|1次元|平坦|フラット|線形)
+unravel_index (?:平坦|フラット|一次元|1次元|線形).*(?:座標|多次元|行と列)
+ediff1d (?:一次元|1次元|平坦|フラット).*(?:差分|隣接差|隣.*差)|隣接差.*(?:先頭|末尾)
+tril (?:対角.*上|上側.*三角|上三角).*(?:ゼロ|0に|消す|除外)|対角.*下.*(?:残|取り出)
+triu (?:対角.*下|下側.*三角|下三角).*(?:ゼロ|0に|消す|除外)|対角.*上.*(?:残|取り出)
+array_split 等分.*(?:できな|割り切れな)|不均等|余り.*分割|分割.*余り
+ravel (?:コピーせず|コピーしな|ビュー).*(?:平坦|一次元|1次元)|(?:平坦|一次元|1次元).*(?:ビュー|コピーせず)
+flatten (?:平坦|一次元|1次元).*コピー|コピー.*(?:平坦|一次元|1次元)
+linspace (?:終点|端点|両端).*(?:含めず|除い|除外).*(?:点数|個|等間隔)|等間隔.*(?:終点|端点)
+geomspace 等比|幾何数列
+logspace 対数.*(?:間隔|目盛)
+genfromtxt (?:欠損|空欄).*(?:csv|テキスト|読む|読み込)|(?:csv|テキスト).*(?:欠損|空欄)
+savez_compressed 圧縮.*保存|圧縮.*アーカイブ
+load (?:npy|npz|バイナリ).*(?:復元|読み込)
+empty_like 同じ形.*(?:未初期化|初期化せず)
+full_like 同じ形.*(?:指定値|任意の値|定数)
+nanargmax (?:nan|欠損).*最大.*(?:位置|添字|インデックス)
+nanargmin (?:nan|欠損).*最小.*(?:位置|添字|インデックス)
+nanvar (?:nan|欠損).*分散
+nanpercentile (?:nan|欠損).*(?:百分位|パーセンタイル)
+nanquantile (?:nan|欠損).*分位
+nancumsum (?:nan|欠損).*累積和
+argwhere (?:真|非ゼロ|0でない).*(?:座標|行と列)
+flatnonzero (?:非ゼロ|ゼロでない|0でない).*(?:平坦|一次元|1次元)
+argsort (?:整列|昇順|降順).*(?:位置|添字|インデックス)
+searchsorted (?:整列済|ソート済|昇順).*挿入
+unique (?:異なる値|一意|重複).*(?:出現回数|個数|頻度)
+setxor1d 対称差|片方だけ|どちらか一方
+isfinite (?:無限大|nan).*(?:両方|いずれも|どちらも).*(?:除外|除く|でない)
+random.choice 復元抽出|重複なし.*(?:選|抽出)|無作為抽出
+random.permutation ランダム.*(?:順列|並べ替え)|無作為.*並べ替え
+linalg.lstsq 最小二乗|最小2乗
+nan_to_num (?:nan|無限大|無限値).*(?:置換|置き換|埋め|有限値に)
+tile (?:配列全体|行列全体|縦横|縦と横).*(?:繰り返|反復|複数回|並べ|敷き詰)
+repeat (?:各要素|要素ごと|個々の要素).*(?:繰り返|複製|反復)
+broadcast_to 形状.*(?:ブロードキャスト|拡張)|ブロードキャスト.*形状
+take_along_axis 軸.*(?:インデックス|添字).*取り出
+argpartition 上位.*(?:インデックス|添字)|部分.*ソート.*位置
 pad パディング|両端.*(?:追加|埋)|周囲.*埋
 flip 軸.*(?:逆順|反転)
 fliplr 左右.*反転
@@ -92,7 +137,6 @@ setdiff1d 差集合
 union1d 和集合
 isin 含まれ
 diff 隣.*差
-array_split 不均等|等分できない
 dstack 深さ.*結合
 moveaxis 軸.*移動
 broadcast_to ブロードキャスト.*形状
@@ -114,7 +158,6 @@ allclose 全.*(?:近い|許容誤差|誤差)
 array_equal 完全一致|同じ形.*同じ値
 isnan nan.*(?:検出|調べ|判定)|欠損.*判定
 nanmean (?:nan|欠損).*平均
-nan_to_num nan.*(?:置換|置き換|埋め)
 isfinite 有限
 nonzero 非ゼロ|ゼロでない
 where 条件.*(?:選|置|切り替|抽出|満た)|真偽.*選
@@ -142,7 +185,6 @@ linalg.inv 逆行列
 linalg.det 行列式
 linalg.svd 特異値
 linalg.eig 固有値|固有ベクトル
-linalg.lstsq 最小二乗
 matmul 行列積|行列.*掛け
 dot 内積
 cross 外積
@@ -184,6 +226,50 @@ random.default_rng 乱数.*生成|乱数.*シード
 random.choice サンプリング|無作為|ランダム.*選
 """
 _WEB = """
+copywithin (?:同じ配列|配列内|配列自身).*(?:コピー|複製)|(?:コピー|複製).*同じ配列
+fromcodepoint コードポイント(?:から|を文字|の列から)|符号位置から
+codepointat コードポイント|符号位置
+fromcharcode (?:文字コード|コード単位).*文字列.*(?:生成|変換|作)
+charcodeat 文字コード.*(?:取得|調べ)|utf-16.*コード単位
+is (?:正|プラス).*?(?:負|マイナス).*(?:ゼロ|0).*(?:区別|比較)|nan同士.*(?:比較|等し)
+issafeinteger 安全.*整数|整数.*安全
+toggleattribute 属性.*(?:切り替|切替|反転|トグル|付け外し)
+normalize テキストノード.*(?:まとめ|結合|統合)|空のテキストノード
+createdocumentfragment (?:要素|ノード).*(?:一時的|まとめて).*追加|文書断片.*(?:作成|生成)
+replacechildren (?:子要素|子ノード).*(?:一括|まとめて|全て|すべて).*(?:置換|置き換|入れ替|削除)
+matchmedia メディアクエリ|画面幅.*(?:一致|監視|条件)
+getattribute (?:属性値|属性の値).*(?:取得|読み出|調べ)
+hasattribute 属性.*(?:あるか|存在|有無|持つか)
+queryselectorall (?:全て|すべて|複数).*セレクタ|セレクタ.*(?:全|複数|一覧)
+queryselector セレクタ.*(?:最初|先頭|一つだけ|1件)
+closest 祖先.*(?:セレクタ|探|取得|最も近)|最も近い親
+composedpath イベント.*(?:伝播経路|伝搬経路|経路を取得)
+stopimmediatepropagation (?:同じ|同一).*リスナー.*(?:止め|停止|防ぐ)
+getownpropertynames 列挙不可.*(?:名前|キー)|列挙できない.*(?:一覧|名前)
+getownpropertydescriptor プロパティ.*(?:記述子|属性を取得)
+defineproperties 複数.*プロパティ.*(?:定義|追加)
+preventextensions (?:プロパティ.*追加だけ|拡張).*(?:禁止|防ぐ|できなく)
+seal (?:追加.*削除|削除.*追加).*(?:禁止|防ぐ|不可)
+hasown (?:継承|プロトタイプ).*(?:除外|含めない|含まない)|自身.*持つ.*プロパティ
+groupby (?:配列|要素).*(?:グループ化|分類)
+allsettled (?:成功|失敗).*かかわらず.*待|全.*(?:成功と失敗|成功も失敗も)
+any (?:どれか|いずれか|一つでも).*成功
+race (?:成功|失敗).*かかわらず.*最初|最も早く.*決着
+abortsignal (?:タイムアウト|時間切れ).*(?:シグナル|中止)|複数.*中止シグナル
+revokeobjecturl (?:blob|オブジェクトurl).*(?:解放|破棄|無効)
+trim (?:両端|前後|先頭と末尾).*空白
+replaceall (?:一致|出現).*(?:全て|すべて).*(?:置き換|置換)
+lastindexof (?:末尾|後ろ)から.*(?:位置|インデックス).*検索
+splice (?:途中|指定位置|指定した位置|要素).*(?:挿入|差し込)|(?:要素|配列).*削除.*(?:追加|挿入)
+trimstart (?:先頭|左端|左側).*空白.*(?:削|除|消|落|取り)|空白.*先頭だけ
+trimend (?:末尾|右端|右側).*空白.*(?:削|除|消|落|取り)|空白.*末尾だけ
+findlastindex (?:末尾から|後ろから|最後).*(?:インデックス|添字|位置)
+findlast (?:末尾から|後ろから).*(?:条件|検索|探す)|条件.*最後の値
+isinteger 整数(?:か|である|を判定)|整数.*(?:判定|調べ)
+defineproperty (?:書き換え|書き込み|列挙|上書き).*(?:不可|禁止|できない).*プロパティ|プロパティ.*(?:書き込み不可|列挙不可)
+cancelanimationframe (?:描画|フレーム|アニメーション|requestanimationframe).*(?:取消|取り消|キャンセル|中止)
+clearinterval 定期.*(?:止め|解除|中止)|繰り返し.*タイマー.*解除
+cleartimeout (?:settimeout|タイマー|遅延実行).*(?:キャンセル|取り消|解除)
 hasown 自身.*プロパティ|継承.*除|所有.*プロパティ
 endswith 末尾.*(?:判定|拡張子|一致)|指定.*終わ
 startswith 先頭.*(?:判定|一致)|指定.*始ま
@@ -197,8 +283,6 @@ at 負.*(?:添字|インデックス)|後ろから
 fill 同じ値.*埋
 flatmap (?:変換|処理).*平坦
 findlast 最後.*条件|条件.*最後
-toreversed (?:元|破壊).*逆順
-tosorted (?:元|破壊).*(?:ソート|並べ替)
 padstart 先頭.*埋|ゼロ埋め
 padend 末尾.*埋
 normalize 正規化
@@ -260,7 +344,6 @@ charat 指定位置.*文字
 match 正規表現.*一致
 test 正規表現.*判定
 isfinite 有限.*判定
-isinteger 整数.*(?:判定|かどうか)
 isnan 数値.*ない.*判定
 getitem ストレージ.*(?:取り出|読み込)
 setitem ストレージ.*(?:保存|書き込)
@@ -281,9 +364,7 @@ hasattribute 属性.*(?:持|存在)
 cleartimeout タイマー.*取り消|settimeout.*取り消
 join 区切り.*連結
 flatmap 平坦.*変換
-tosorted 元の配列.*(?:並べ替|ソート)
 findlast 末尾.*検索
-with 元の配列.*置き換
 indexof 添字.*検索
 getelementsbyclassname クラス名.*要素
 getelementsbytagname タグ名.*取得
@@ -303,8 +384,6 @@ getcomputedstyle 適用.*スタイル|計算済み|計算後のスタイル
 scrollintoview スクロール.*表示|表示領域.*スクロール
 scrollto スクロール.*位置
 matchall 正規表現.*全|すべてのマッチ
-toreversed 変更せず.*逆順|逆順.*コピー
-tosorted 変更せず.*ソート|破壊.*ソート|元.*変えず.*並べ替
 reverse 逆順|反転
 indexof 最初.*出現|位置.*検索
 lastindexof 最後.*出現
@@ -406,7 +485,7 @@ unshift 先頭.*追加
 push 末尾.*追加
 shift 先頭.*取り出
 pop 末尾.*取り出
-sort 昇順|降順|並べ替え
+sort 昇順|降順|並べ替え|ソート
 datetimeformat 和暦|日付.*書式
 numberformat 桁区切り|通貨
 isarray 配列かどうか
@@ -427,9 +506,24 @@ def _compile(spec: str) -> list[tuple[str, re.Pattern[str]]]:
 _TABLES = {"numpy": _compile(_NUMPY), "web": _compile(_WEB)}
 
 
+# The copying methods share their operation with a mutating counterpart.
+_COPY_METHODS = {"sort": "tosorted", "reverse": "toreversed", "splice": "tospliced"}
+_COPY_INTENT = re.compile(
+    "(?:変更|破壊|上書き|更新)(?:せず|しな|せぬ)|(?:変え|壊さ|触ら|書き換え)(?:ず|ない|なく)"
+    "|非破壊|(?:維持し|保持し|残し)たまま|元.*そのまま|新し[いく].*配列|コピー(?!せず|しな)|複製"
+)
+_SINGLE_REPLACEMENT = re.compile("(?:要素|添字|インデックス|位置).*(?:差し替|置き換|置換|入れ替|変更する)")
+
+
 def api_terms(key: str, query: str) -> list[str]:
     table = _TABLES.get("web" if key in {"mdn", "javascript", "ブラウザ"} else key)
     if not table:
         return []
     text = unicodedata.normalize("NFKC", query).lower()
-    return [name for name, pattern in table if pattern.search(text)][:3]
+    matches = [name for name, pattern in table if pattern.search(text)]
+    if table is _TABLES["web"] and _COPY_INTENT.search(text):
+        matches = [_COPY_METHODS.get(name, name) for name in matches]
+        array = re.search("配列|array|添字|インデックス", text)
+        if array and _SINGLE_REPLACEMENT.search(text) and "copywithin" not in matches:
+            matches.insert(0, "with")
+    return list(dict.fromkeys(matches))[:3]

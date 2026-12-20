@@ -12,7 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, hybrid, symbols
+from . import cli_index, cross, evidence, hybrid, operations, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -76,6 +76,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         # Avoid retrieving thousands of matches for a bare product name.
         variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
     commands: list[SearchResult] = []
+    sparse: list[SearchResult] = []
     candidates: list[SearchResult] = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         overlap = bool(directory and archive and profile(query)[0])
@@ -90,8 +91,16 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                             candidates, scores = index.candidates(db, query)
                             if index.section_warning is True:
                                 warnings.append("Section index unavailable")
+                            if getattr(index, "prototype_warning", False) is True:
+                                warnings.append("Prototype index unavailable")
                             if candidates:
                                 groups.append(candidates)
+                                try:
+                                    sparse = evidence.find(db, query, Path(directory))
+                                    if sparse:
+                                        groups.append(sparse)
+                                except (sqlite3.Error, ValueError, OSError, TypeError, IndexError):
+                                    warnings.append("Term index unavailable")
                                 groups.append(symbols.find(db, query))
                                 if (Path(directory) / "commands.json").is_file():
                                     try:
@@ -138,6 +147,14 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             if section is not None:
                 hit.snippet = section.snippet
                 hit.metadata.update(section.metadata)
+        learned = {h.url: h.metadata["prototype_cosine"] for h in candidates if "prototype_cosine" in h.metadata}
+        for hit in hits:
+            if hit.url in learned:
+                hit.metadata["prototype_cosine"] = learned[hit.url]
+        term_hits = {h.url: h for h in sparse}
+        for hit in hits:
+            if hit.url in term_hits:
+                hit.metadata["term_score"] = term_hits[hit.url].metadata["term_score"]
         index.rank(query, hits, matches, scores)
         if commands:
             by_url = {h.url: h for h in commands}
@@ -153,6 +170,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             hits.sort(key=lambda h: -h.score)
             for i, h in enumerate(hits, 1):
                 h.rank = i
+        operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
         if model_dir:
             try:
@@ -160,6 +178,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             except Exception:
                 # The optional native model must never disable keyword retrieval.
                 warnings.append("Cross-encoder unavailable")
+    else:
+        operations.apply(query, hits)
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )

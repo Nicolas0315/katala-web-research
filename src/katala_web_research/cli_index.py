@@ -10,6 +10,7 @@ from pathlib import Path
 from .archive import Archive
 from .domain_terms import domain_terms
 from .models import SearchResult
+from .operations import docker_target
 
 _PREFIXES = {
     "docker": "https://docs.docker.com/reference/cli/docker/",
@@ -240,6 +241,7 @@ def find(db: Archive, query: str, directory: Path) -> list[SearchResult]:
         "system": "システム",
         "node": "ノード",
     }
+    target = docker_target(query).replace("/", " ")
     candidates = []
     for row in _entries(path, path.stat().st_mtime_ns, tool):
         cmd = row["command"]
@@ -259,6 +261,8 @@ def find(db: Archive, query: str, directory: Path) -> list[SearchResult]:
             score = 1.0
         elif leaf in words:
             score = max(score, 0.78)
+        if tool == "docker" and args == target:
+            score = 1.0
         if not score:
             continue
         if section in nouns:
