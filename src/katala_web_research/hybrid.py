@@ -2,7 +2,9 @@
 
 import json
 import math
+import os
 import re
+import zipfile
 from bisect import bisect_left
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +15,7 @@ from .concepts import concepts
 from .japanese import PRODUCTS, profile
 from .models import SearchResult
 from .rank import _dedupe_key
+from .sections import SectionIndex
 
 
 def compact(text: str) -> str:
@@ -85,6 +88,14 @@ class Index:
             self.matrix = data["vectors"]
         if self.matrix.shape != (len(self.urls), 384) or self.urls != sorted(self.urls):
             raise ValueError("Invalid vector index")
+        sections = directory / "sections.npz"
+        self.sections = None
+        self.section_warning = False
+        if sections.is_file() and os.environ.get("KWR_SECTIONS", "1") != "0":
+            try:
+                self.sections = SectionIndex(sections, self.urls)
+            except (ValueError, OSError, KeyError, IndexError, EOFError, zipfile.BadZipFile):
+                self.section_warning = True
         self.command_urls: list[str] = []
         self.command_matrix = None
         commands = directory / "commands.npz"
@@ -134,11 +145,21 @@ class Index:
                 if count >= 8:
                     break
             similarities = dict(sorted(similarities.items(), key=lambda pair: -pair[1]))
+        passages = self.sections.best(vector, start, end) if self.sections is not None else {}
+        for url in passages:
+            if url not in shortlist:
+                shortlist.append(url)
         hits: list[SearchResult] = []
         for url in shortlist:
-            row = db.conn.execute("SELECT title,substr(content,1,480) FROM pages WHERE url=?", (url,)).fetchone()
+            lo, hi, cosine = passages.get(url, (0, 480, 0.0))
+            row = db.conn.execute(
+                "SELECT title,substr(content,?,?) FROM pages WHERE url=?", (lo + 1, min(480, hi - lo), url)
+            ).fetchone()
             if row:
-                hits.append(SearchResult(title=row[0], url=url, snippet=row[1], source="semantic", rank=len(hits) + 1))
+                hit = SearchResult(title=row[0], url=url, snippet=row[1], source="semantic", rank=len(hits) + 1)
+                if url in passages:
+                    hit.metadata.update(section_start=lo, section_end=hi, section_cosine=round(cosine, 6))
+                hits.append(hit)
         return hits, similarities if hits else {}
 
     def rank(self, query: str, hits: list[SearchResult], matches: list[SearchResult], scores: dict[str, float]) -> None:
@@ -149,6 +170,9 @@ class Index:
         key, words, hints = profile(query)
         symbols = [w.lower() for w in words if w.lower() not in PRODUCTS]
         translated = concepts(key, query)
+        section_scores = sorted(
+            (float(h.metadata["section_cosine"]) for h in hits if "section_cosine" in h.metadata), reverse=True
+        )
         for hit in hits:
             x = features(
                 query,
@@ -160,6 +184,13 @@ class Index:
                 order.get(hit.url, 9999),
             )
             hit.score = sum(a * b for a, b in zip(x, self.weights, strict=True))
+            if "section_cosine" in hit.metadata:
+                cosine = float(hit.metadata["section_cosine"])
+                r = section_scores.index(cosine) + 1
+                hit.metadata["section_rank"] = r
+                # A clear semantic lead matters more than tied boilerplate.
+                margin = max(0, cosine - section_scores[min(4, len(section_scores) - 1)])
+                hit.score += (0.85 + min(2.8, 65 * margin)) / math.sqrt(r)
             # Prefer exact identifiers and canonical guides over obsolete aliases.
             path = unquote(hit.url).lower().rstrip("/").removesuffix(".html")
             leaf = path.split("/")[-1].removeprefix("git-").removeprefix("numpy.")
