@@ -1,6 +1,7 @@
 """Rerank small ambiguous groups using local multilingual query/passage pairs."""
 
 import math
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -62,6 +63,13 @@ def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
     if not scoped:
         return
     gap = scoped[0].score - scoped[1].score if len(scoped) > 1 else 0
+    # The maximum pairwise correction is 1.25. A larger lead cannot be
+    # overturned. A short candidate list with weak evidence is uncertain.
+    low = gap < 1.25 if len(scoped) > 1 else scoped[0].score < 1.25
+    run = low or os.environ.get("KWR_CROSS_MODE") == "always"
+    scoped[0].metadata.update(cross_decision="run" if run else "skip", score_gap=round(gap, 4))
+    if not run:
+        return
     subset = scoped[: (2 if gap >= 2 else 7 if gap < 0.75 else 4)]
     logits = load(directory).predict(query, [passage(h) for h in subset])
     # Bounded score adjustment. Do not suppress candidates outside the batch.

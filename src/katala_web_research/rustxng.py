@@ -76,6 +76,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         # Avoid retrieving thousands of matches for a bare product name.
         variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
     commands: list[SearchResult] = []
+    candidates: list[SearchResult] = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         overlap = bool(directory and archive and profile(query)[0])
         pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
@@ -87,6 +88,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         try:
                             index = hybrid.load(Path(directory))
                             candidates, scores = index.candidates(db, query)
+                            if index.section_warning is True:
+                                warnings.append("Section index unavailable")
                             if candidates:
                                 groups.append(candidates)
                                 groups.append(symbols.find(db, query))
@@ -128,6 +131,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
     if scores:
+        # Fusion may have selected the title or keyword hit for this URL.
+        passages = {h.url: h for h in candidates if "section_cosine" in h.metadata}
+        for hit in hits:
+            section = passages.get(hit.url)
+            if section is not None:
+                hit.snippet = section.snippet
+                hit.metadata.update(section.metadata)
         index.rank(query, hits, matches, scores)
         if commands:
             by_url = {h.url: h for h in commands}
