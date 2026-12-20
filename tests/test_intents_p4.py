@@ -76,3 +76,8 @@ class OperationIntentTest(unittest.TestCase):
         ):
             with self.subTest(query=query):
                 self.assertEqual(profile(query)[2][:1], [term])
+
+    def test_future_report_and_copy_receivers(self):
+        self.assertEqual(profile("Cargoで将来の非互換レポートを表示したい")[2][0], "report")
+        self.assertEqual(profile("JavaScriptで元のDOMを変更せず子要素を置き換える")[2][0], "replacechild")
+        self.assertEqual(profile("JavaScriptで元の配列を変更せず要素を置き換える")[2][0], "with")

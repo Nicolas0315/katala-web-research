@@ -70,4 +70,16 @@ class EvidenceTests(unittest.TestCase):
 
     def test_stopped_container_lookup(self):
         self.assertEqual(operations.docker_target("Dockerで停止したコンテナを一覧表示"), "container/ls")
+        self.assertEqual(operations.docker_target("Dockerで停止しているコンテナを一覧表示"), "container/ls")
         self.assertFalse(operations.read_only("Dockerで一覧から選んだコンテナを停止したい"))
+
+    def test_operation_explanations_keep_the_manual(self):
+        for action in ("コンテナを停止する", "ネットワークからコンテナを切断する", "スウォームから離脱する"):
+            with self.subTest(action=action):
+                self.assertFalse(operations.read_only(f"Dockerで{action}方法を確認したい"))
+        self.assertTrue(operations.read_only("Dockerで切断せずにネットワークを確認"))
+
+    def test_listing_properties_does_not_promote_container_list(self):
+        for noun, target in [("環境変数", "container/inspect"), ("ファイル", ""), ("名前", "container/ls")]:
+            with self.subTest(noun=noun):
+                self.assertEqual(operations.docker_target(f"Dockerでコンテナの{noun}一覧を確認したい"), target)

@@ -523,6 +523,7 @@ def api_terms(key: str, query: str) -> list[str]:
     matches = [name for name, pattern in table if pattern.search(text)]
     if table is _TABLES["web"] and _COPY_INTENT.search(text):
         matches = [_COPY_METHODS.get(name, name) for name in matches]
-        if _SINGLE_REPLACEMENT.search(text) and "copywithin" not in matches:
+        array = re.search("配列|array|添字|インデックス", text)
+        if array and _SINGLE_REPLACEMENT.search(text) and "copywithin" not in matches:
             matches.insert(0, "with")
     return list(dict.fromkeys(matches))[:3]
