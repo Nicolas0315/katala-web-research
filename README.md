@@ -313,3 +313,22 @@ codex mcp add katala_local -- "$(command -v python3)" -m katala_web_research.rus
 全文の順位統合に加点します。製品名・識別子・日本語の複合語が手がかりです。
 略語や複数製品を含む質問では製品の推定を誤る場合があります。
 同一アーカイブ内の見出しと本文を外部検索の判定で別ソースとして数えません。
+
+### ローカルの多言語ベクトル検索（任意）
+
+[多言語 E5 small の固定版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)
+から `tokenizer.json` と `onnx/model_qint8_avx512_vnni.onnx` を取得して、
+信頼できるローカルディレクトリの直下に両方を置きます。モデルと索引は別途用意します。
+
+```sh
+python -m pip install -e '.[semantic]'
+export KWR_E5_DIR=/absolute/path/to/e5
+python -m katala_web_research.dense /absolute/path/to/archive.sqlite "$KWR_E5_DIR"
+```
+
+同じ環境変数と `--archive` を検索プロセスにも指定します。製品が推定できたとき、
+タイトル・URL末尾・本文冒頭の最大72トークンから作ったベクトルと質問の類似度により
+最大24候補を追加し、全文・見出し・識別子の結果とまとめて再順位付けします。
+既定の31係数は同梱しています。`KWR_E5_DIR/weights.json` に同じ順序の数値配列を置くと
+上書きできます。文書の更新後は索引を再構築して検索プロセスを再起動してください。
+索引は本文由来のデータを含みます。アーカイブと同様に管理してください。
