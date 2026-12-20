@@ -70,3 +70,18 @@ class SectionTests(unittest.TestCase):
                 cross.rerank("Git add", hits, Path("missing"))
                 self.assertEqual(load.called, run)
                 self.assertEqual(any("cross_logit" in h.metadata for h in hits), run)
+
+    @patch.object(cross, "load")
+    def test_outside_leader_margin(self, load):
+        load.return_value.predict.return_value = [3, -5]
+        for score, winner in [(10, "add"), (10.75, "other")]:
+            with self.subTest(score=score):
+                load.reset_mock()
+                hits = [
+                    SearchResult(title="other", url="https://example.org/page", score=score),
+                    SearchResult(title="add", url="https://git-scm.com/docs/git-add", score=9.5),
+                    SearchResult(title="log", url="https://git-scm.com/docs/git-log", score=7),
+                ]
+                cross.rerank("Git add", hits, Path("missing"))
+                self.assertEqual(hits[0].title, winner)
+                self.assertEqual(load.called, winner == "add")

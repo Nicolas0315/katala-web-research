@@ -66,8 +66,14 @@ def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
     # The maximum pairwise correction is 1.25. A larger lead cannot be
     # overturned. A short candidate list with weak evidence is uncertain.
     low = gap < 1.25 if len(scoped) > 1 else scoped[0].score < 1.25
+    # Only scoped candidates get a boost. If an outside result leads,
+    # measure how far the best scoped contender must climb to win.
+    margin = gap
+    if hits[0] is not scoped[0]:
+        margin = hits[0].score - scoped[0].score
+        low = margin < 1.25
     run = low or os.environ.get("KWR_CROSS_MODE") == "always"
-    scoped[0].metadata.update(cross_decision="run" if run else "skip", score_gap=round(gap, 4))
+    scoped[0].metadata.update(cross_decision="run" if run else "skip", score_gap=round(margin, 4))
     if not run:
         return
     subset = scoped[: (2 if gap >= 2 else 7 if gap < 0.75 else 4)]
