@@ -49,3 +49,64 @@ class DomainTermsTest(unittest.TestCase):
             "",
         ):
             self.assertEqual(domain_terms(query), [])
+
+    def test_intent_order(self):
+        for query, term in (
+            ("Gitで各行を書いた人を調べる", "blame"),
+            ("GitでHEADの移動履歴を確認", "reflog"),
+            ("Gitで追跡していないファイルを削除", "clean"),
+            ("Gitで一部分だけステージする", "add"),
+            ("DockerのCPU使用率を制限", "resource constraints"),
+            ("Docker Composeでサービスの起動順を制御", "startup order"),
+            ("Dockerでイメージを複数のアーキテクチャ用にビルド", "multi platform"),
+            ("Dockerでポートを公開", "port publishing"),
+            ("Rust Tokioの非同期処理を同期関数から実行", "bridging"),
+            ("Tokioの送信側でmpscを使う", "channels"),
+            ("Tokioで非同期の処理を安全に終了", "shutdown"),
+            ("Rustのジェネリックな構造体", "generics"),
+            ("Rustで内部可変性を使いたい", "interior mutability"),
+            ("Reactで外部ストアを購読", "usesyncexternalstore"),
+            ("Reactでstateの配列を変更する", "updating arrays"),
+            ("ReactのuseRefで測定", "useref"),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(domain_terms(query)[:1], [term])
+
+    def test_command_families(self):
+        for query, command in (
+            ("Gitで直近のタグをもとにバージョンを表示", "describe"),
+            ("Gitで貢献を著者ごとに数える", "shortlog"),
+            ("Gitでスクリプト用にporcelain形式で状態を出力", "status"),
+            ("Gitでメール用のパッチを出力", "format-patch"),
+            ("Gitでリポジトリの整合性を検査", "fsck"),
+            ("Cargoの依存ツリーを表示", "cargo-tree"),
+            ("Cargo.lockを更新", "cargo-update"),
+            ("Cargoでライブラリの文書を生成", "cargo-doc"),
+            ("Cargoでビルド成果物を消したい", "cargo-clean"),
+            ("Cargoでツールをインストール", "cargo-install"),
+            ("Dockerでホストからコンテナにファイルをコピー", "cp"),
+            ("Dockerでレジストリにログイン", "login"),
+            ("Dockerでイメージのtarを読み込む", "load"),
+            ("Reactで開発ツールにフックの値を表示", "usedebugvalue"),
+            ("Reactでサーバーが生成したHTMLを再利用", "hydrateroot"),
+            ("Reactで兄弟のstateを引き上げたい", "sharing state"),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(domain_terms(query)[:1], [command])
+
+    def test_specialized_operations(self):
+        for query, term in (
+            ("Gitでファイルを移す", "mv"),
+            ("Gitでネットワークなしで履歴を配布", "bundle"),
+            ("Gitでリポジトリのルートを確認", "rev-parse"),
+            ("Cargoでパッケージ情報をJSONで出す", "cargo-metadata"),
+            ("Cargoでベンチマークを実行", "cargo-bench"),
+            ("Rustの定数宣言", "variables and mutability"),
+            ("Rustで変数に代入すると元の値が使えない", "ownership"),
+            ("Tokioのmainマクロ", "hello tokio"),
+            ("Reactで要素を複製", "cloneelement"),
+            ("Docker Composeでボリュームもまとめて削除", "down"),
+            ("Dockerでコンテナ一覧", "ls"),
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(domain_terms(query)[:1], [term])

@@ -6,6 +6,7 @@ from functools import lru_cache
 from urllib.parse import unquote
 
 from .archive import Archive
+from .concepts import concepts
 from .domain_terms import domain_terms
 from .models import SearchResult
 
@@ -32,7 +33,75 @@ PRODUCTS = {
 }
 # Terms translate concepts, not document IDs. Keep user-supplied identifiers intact.
 LEXICON = {
-    "接続数": "connections",
+    "永続ボリューム要求": "persistent volumes",
+    "ボリューム要求": "persistent volumes",
+    "固有ベクトル": "linalg eig",
+    "ブール": "boolean",
+    "パーセンタイル": "percentile",
+    "次元削減": "squeeze",
+    "次元を削除": "squeeze",
+    "軸を交換": "swapaxes",
+    "平坦化": "flatten",
+    "等間隔": "linspace",
+    "重複しない": "unique",
+    "重複を除": "unique",
+    "乱数生成器": "generator",
+    "条件に応じ": "where",
+    "欠損値": "nan",
+    "等差": "arange",
+    "軸に沿って連結": "concatenate",
+    "新しい軸": "stack",
+    "データクラス": "dataclasses",
+    "キュー": "queue",
+    "コレクション": "collections",
+    "デコレーター": "decorator",
+    "関数の結果": "functools",
+    "出現回数": "collections",
+    "高階関数": "functools",
+    "モック": "mock",
+    "スレッドプール": "concurrent futures",
+    "ロギング": "logging",
+    "アクセスログ": "log",
+    "基本認証": "auth basic",
+    "名前解決": "resolver",
+    "ボンディング": "bonding",
+    "テイント": "taint",
+    "容認": "toleration",
+    "連立": "linalg solve",
+    "固有値": "linalg eig",
+    "標準偏差": "std",
+    "分散": "var",
+    "中央値": "median",
+    "累積和": "cumsum",
+    "内積": "dot",
+    "逆行列": "linalg inv",
+    "キーと値": "entries",
+    "セレクターに一致": "queryselector",
+    "監視": "observer",
+    "クリック": "click",
+    "非同期通信": "fetch",
+    "通知": "notification",
+    "頻度": "limit_req",
+    "接続数": "limit_conn",
+    "認証情報": "credentials",
+    "カスタムヘッダー": "header params",
+    "ヘッダーパラメータ": "header params",
+    "依存性": "dependencies",
+    "注入": "dependencies",
+    "ファイルに分割": "bigger applications",
+    "ヒープ": "heapq",
+    "二分探索": "bisect",
+    "ユニットテスト": "unittest",
+    "単体テスト": "unittest",
+    "標準ライブラリ": "library",
+    "環境変数": "environment variables",
+    "シリアライズ": "pickle",
+    "永続ボリューム": "persistent volumes",
+    "死活": "probes",
+    "自動スケール": "autoscaling",
+    "ノード選択": "assign pods nodes",
+    "サイドカー": "sidecar containers",
+    "ジョブ": "jobs",
     "負荷分散": "upstream",
     "エラーページ": "error_page",
     "リバースプロキシ": "proxy",
@@ -212,7 +281,6 @@ LEXICON = {
     "停止": "stop",
     "ポート": "port",
     "レジストリ": "registry",
-    "環境変数": "environment variables",
     "再起動": "restart",
     "シークレット": "secrets",
     "削除": "remove",
@@ -315,15 +383,20 @@ def identifiers(query: str) -> list[str]:
     return list(dict.fromkeys(IDENT.findall(unicodedata.normalize("NFKC", query))))[:12]
 
 
+@lru_cache(maxsize=128)
 def profile(query: str) -> tuple[str, list[str], list[str]]:
     tokens = identifiers(query)
     products = {s.lower().split(".")[0] for s in tokens}
     key = next((k for k in PRODUCTS if k in products or (k == "ブラウザ" and k in query)), "")
     if not key and any(w in products for w in ("html", "js", "dom", "web", "webapi")):
         key = "mdn"
+    if "np" in products:
+        key = "numpy"
+    if "docker-compose" in products:
+        key = "docker"
     if "build.rs" in tokens or "cargo.toml" in query.lower():
         key = "cargo"
-    specific = domain_terms(query)
+    specific = domain_terms(query) or concepts(key, query)
     # Prefer longer compounds, e.g. クエリパラメータ over a generic substring.
     matches = sorted((ja for ja in LEXICON if ja in query), key=len, reverse=True)
     inferred = specific or list(dict.fromkeys(LEXICON[ja] for ja in matches))[:5]
@@ -334,7 +407,7 @@ def expand(query: str) -> list[str]:
     _, words, translations = profile(query)
     # Preserve the order of concepts explicitly present in the input.
     positions = {en: query.index(ja) for ja, en in LEXICON.items() if ja in query}
-    translations.sort(key=lambda term: positions.get(term, len(query)))
+    translations = sorted(translations, key=lambda term: positions.get(term, len(query)))
     variants = [query, " ".join(words)]
     if translations:
         variants.append(" ".join(dict.fromkeys(words + translations)))
@@ -355,12 +428,16 @@ def headings(db: Archive, query: str) -> list[SearchResult]:
     # All prefixes end in slash. The following ASCII character is 0.
     upper = prefix[:-1] + "0"
     terms = [s.lower() for s in words if s.lower() not in PRODUCTS]
+    terms.extend(w.split(".")[-1] for w in list(terms) if "." in w)
+    if key == "docker" and len(terms) > 0 and terms[0] == "compose" and inferred:
+        terms = terms[1:]
     if key == "dockerfile":
         terms.append(key)
     # Prefer explicit symbols over general translated vocabulary.
     weights = {w: 10 / (i + 1) ** 0.5 for i, w in enumerate(terms)}
+    specialized = key in ("rust", "cargo", "git", "docker", "react", "tokio") or bool(concepts(key, query))
     for i, w in enumerate(inferred):
-        weights.setdefault(w, (14 if key in ("rust", "cargo", "git") else 6) / (i + 1) ** 0.5)
+        weights.setdefault(w, (16 if specialized else 6) / (i + 1) ** 0.5)
     features = [(w, parts(w), score) for w, score in weights.items() if parts(w)]
     grams = {s[i : i + 2] for s in re.findall(r"[ァ-ヶ一-龥ー]{2,}", query) for i in range(len(s) - 1)}
     candidates = []
@@ -372,7 +449,7 @@ def headings(db: Archive, query: str) -> list[SearchResult]:
         path_terms = parts(path)
         score = sum(2.0 for g in grams if g in title)
         for word, p, w in features:
-            if word == leaf or leaf == "git-" + word:
+            if word.lower() == leaf or leaf in ("git-" + word, "cargo-" + word, "numpy." + word):
                 score += 4 * w
             elif p <= leaf_terms:
                 score += 2.6 * w
@@ -389,7 +466,7 @@ def headings(db: Archive, query: str) -> list[SearchResult]:
                 score *= 1.35
             if key in ("kubernetes", "k8s") and "/concepts/" in path:
                 score *= 1.2
-            if key == "docker" and "compose" in terms and "compose" in path_terms:
+            if key == "docker" and "compose" in query.lower() and "compose" in path_terms:
                 score *= 1.8
             if key == "rust" and path.startswith("book/"):
                 score *= 1.5

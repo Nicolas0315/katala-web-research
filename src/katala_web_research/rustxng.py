@@ -2,17 +2,20 @@
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
+from . import hybrid, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
-from .japanese import expand, headings
+from .japanese import expand, headings, profile
 from .models import SearchResult
 from .rank import _dedupe_key
 
@@ -66,10 +69,21 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     groups = []
     matches: list[SearchResult] = []
     warnings = []
+    scores: dict[str, float] = {}
+    directory = os.environ.get("KWR_E5_DIR")
     if archive:
         try:
             with closing(Archive(archive, read_only=True)) as db:
                 matches = headings(db, query)
+                if directory and profile(query)[0]:
+                    try:
+                        index = hybrid.load(Path(directory))
+                        candidates, scores = index.candidates(db, query)
+                        if candidates:
+                            groups.append(candidates)
+                            groups.append(symbols.find(db, query))
+                    except (ImportError, OSError, ValueError, RuntimeError, KeyError):
+                        warnings.append("Semantic index unavailable")
                 groups.append(
                     [
                         SearchResult(title=h.title, url=h.url, snippet=h.snippet, source="archive", rank=i)
@@ -79,20 +93,30 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         except sqlite3.Error:
             warnings.append("Archive unavailable")
     variants = expand(query)
-    for v in variants:
-        try:
-            groups.append(fetch(port, v))
-        except (OSError, HTTPException, ValueError, KeyError, TypeError):
-            warnings.append("Local RustXNG unavailable")
-            break
+    try:
+        if scores and len(variants) > 1:
+            # Only overlap loopback reads. Preserve variant order for deterministic fusion.
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                groups.extend(pool.map(lambda v: fetch(port, v), variants))
+        else:
+            groups.extend(fetch(port, v) for v in variants)
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        warnings.append("Local RustXNG unavailable")
     hits = fuse(groups, matches)
     # Only an operator-configured, separate endpoint may forward the original query.
-    fallback = bool(external_port and (not hits or all(h.metadata["source_count"] < 2 for h in hits)))
+    # Semantic and identifier matches also come from the same SQLite archive.
+    def corroborated(hit: SearchResult) -> bool:
+        engines = hit.metadata["engine_ranks"]
+        return "rustxng" in engines and bool({"semantic", "identifier", "archive"}.intersection(engines))
+
+    fallback = bool(external_port and not any(map(corroborated, hits)))
     if external_port and fallback:
         try:
             hits = fuse(groups + [fetch(external_port, query, True)], matches)
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
+    if scores:
+        index.rank(query, hits, matches, scores)
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
