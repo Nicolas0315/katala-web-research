@@ -103,3 +103,20 @@ class IntentTests(unittest.TestCase):
         ):
             with self.subTest(query=query):
                 self.assertEqual(profile(query)[2][:1], [expected])
+
+    def test_terminal_punctuation_keeps_copy_intent(self):
+        for ending in ("。", "？", "！", "。 "):
+            with self.subTest(ending=ending):
+                self.assertEqual(profile("JavaScriptで元の配列を変更せずソートする" + ending)[2][0], "tosorted")
+
+    def test_form_validation_and_join_intents(self):
+        for question, method in (
+            ("フォームを検証せずに送信", "submit"),
+            ("フォームをバリデーションしないで送信", "submit"),
+            ("フォームを検証して送信", "requestsubmit"),
+            ("配列をカンマ区切りで連結", "join"),
+            ("配列の要素を結合して文字列にする", "join"),
+            ("複数の配列を結合して新しい配列にする", "concat"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(profile("JavaScriptで" + question)[2][0], method)

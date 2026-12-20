@@ -235,11 +235,11 @@ random.default_rng 乱数.*生成|乱数.*シード
 random.choice サンプリング|無作為|ランダム.*選
 """
 _WEB = """
-join 配列.*(?:文字列に|区切り文字).*(?:連結|結合|まとめ)
+join 配列.*(?:(?:文字列に|区切り).*(?:連結|結合|まとめ)|(?:連結|結合|まとめ).*文字列に)
 concat 配列.*(?:連結|くっつけ|つなぎ合わ|結合し)|(?:複数|二つ|2つ).*配列.*まとめ
 getelementsbyclassname クラス.*(?:全て|すべて|複数|追随|一覧|一括)
+submit フォーム.*(?:直接|(?:検証|バリデーション)(?:せず|しない|を省|なし)).*送信
 requestsubmit (?:検証|バリデーション|ボタン).*フォーム.*送信|フォーム.*(?:検証|バリデーション).*送信
-submit フォーム.*(?:検証せず|直接|検証を省).*送信
 reportvalidity (?:検証|入力).*エラー.*(?:ブラウザ|表示)|ブラウザ.*入力.*エラー.*表示
 checkvalidity フォーム.*(?:有効|妥当|正しい|検証結果)
 removeattribute 属性.*(?:取り除|削除|消す|外す)
@@ -588,7 +588,7 @@ def api_terms(key: str, query: str) -> list[str]:
     if key == "numpy":
         return _numpy_terms(text)
     # Do not propagate an unrelated DOM constraint to a later array operation.
-    scope = re.split(r"[。;!?]|(?:属性|ノード|要素の色)[^、,]*[、,]", text)[-1]
+    scope = re.split(r"[。;!?]|(?:属性|ノード|要素の色)[^、,]*[、,]", text.rstrip("。;!? \t\n"))[-1]
     copying = bool(_COPY_INTENT.search(scope) and not _IN_PLACE.search(scope))
     text = positive_text(text, _ARRAY_ACTIONS)
     matches = [name for name, pattern in table if pattern.search(text)]
