@@ -390,6 +390,8 @@ def profile(query: str) -> tuple[str, list[str], list[str]]:
     key = next((k for k in PRODUCTS if k in products or (k == "ブラウザ" and k in query)), "")
     if not key and any(w in products for w in ("html", "js", "dom", "web", "webapi")):
         key = "mdn"
+    if "rust" in products and key == "cargo" and re.search("初めて|最初|入門", query):
+        return "rust", tokens, ["hello cargo"]
     if "np" in products:
         key = "numpy"
     if "docker-compose" in products:

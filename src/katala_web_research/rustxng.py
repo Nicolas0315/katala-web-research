@@ -12,10 +12,10 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import hybrid, symbols
+from . import cli_index, cross, hybrid, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
-from .japanese import expand, headings, profile
+from .japanese import PRODUCTS, expand, headings, profile
 from .models import SearchResult
 from .rank import _dedupe_key
 
@@ -71,43 +71,55 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     warnings = []
     scores: dict[str, float] = {}
     directory = os.environ.get("KWR_E5_DIR")
-    if archive:
-        try:
-            with closing(Archive(archive, read_only=True)) as db:
-                matches = headings(db, query)
-                if directory and profile(query)[0]:
-                    try:
-                        index = hybrid.load(Path(directory))
-                        candidates, scores = index.candidates(db, query)
-                        if candidates:
-                            groups.append(candidates)
-                            groups.append(symbols.find(db, query))
-                    except (ImportError, OSError, ValueError, RuntimeError, KeyError):
-                        warnings.append("Semantic index unavailable")
-                groups.append(
-                    [
-                        SearchResult(title=h.title, url=h.url, snippet=h.snippet, source="archive", rank=i)
-                        for i, h in enumerate(db.query(query, limit=5), 1)
-                    ]
-                )
-        except sqlite3.Error:
-            warnings.append("Archive unavailable")
     variants = expand(query)
-    try:
-        if scores and len(variants) > 1:
-            # Only overlap loopback reads. Preserve variant order for deterministic fusion.
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                groups.extend(pool.map(lambda v: fetch(port, v), variants))
-        else:
-            groups.extend(fetch(port, v) for v in variants)
-    except (OSError, HTTPException, ValueError, KeyError, TypeError):
-        warnings.append("Local RustXNG unavailable")
+    if directory and archive and len(variants) > 1:
+        # Avoid retrieving thousands of matches for a bare product name.
+        variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
+    commands: list[SearchResult] = []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        overlap = bool(directory and archive and profile(query)[0])
+        pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
+        if archive:
+            try:
+                with closing(Archive(archive, read_only=True)) as db:
+                    matches = headings(db, query)
+                    if directory and profile(query)[0]:
+                        try:
+                            index = hybrid.load(Path(directory))
+                            candidates, scores = index.candidates(db, query)
+                            if candidates:
+                                groups.append(candidates)
+                                groups.append(symbols.find(db, query))
+                                if (Path(directory) / "commands.json").is_file():
+                                    try:
+                                        commands = cli_index.find(db, query, Path(directory))
+                                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                                        warnings.append("CLI index unavailable")
+                                    groups.append(commands)
+                        except (ImportError, OSError, ValueError, RuntimeError, KeyError):
+                            warnings.append("Semantic index unavailable")
+                    groups.append(
+                        [
+                            SearchResult(title=h.title, url=h.url, snippet=h.snippet, source="archive", rank=i)
+                            for i, h in enumerate(db.query(query, limit=5), 1)
+                        ]
+                    )
+            except sqlite3.Error:
+                warnings.append("Archive unavailable")
+        try:
+            if pending:
+                groups.extend(job.result() for job in pending)
+            else:
+                groups.extend(fetch(port, v) for v in variants)
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            warnings.append("Local RustXNG unavailable")
     hits = fuse(groups, matches)
+
     # Only an operator-configured, separate endpoint may forward the original query.
     # Semantic and identifier matches also come from the same SQLite archive.
     def corroborated(hit: SearchResult) -> bool:
         engines = hit.metadata["engine_ranks"]
-        return "rustxng" in engines and bool({"semantic", "identifier", "archive"}.intersection(engines))
+        return "rustxng" in engines and bool({"semantic", "identifier", "archive", "cli"}.intersection(engines))
 
     fallback = bool(external_port and not any(map(corroborated, hits)))
     if external_port and fallback:
@@ -117,6 +129,27 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("External lookup unavailable")
     if scores:
         index.rank(query, hits, matches, scores)
+        if commands:
+            by_url = {h.url: h for h in commands}
+            for h in hits:
+                command = by_url.get(h.url)
+                if command:
+                    h.snippet = command.snippet
+                    h.metadata.update(command.metadata)
+                    confidence = float(command.metadata["cli_score"])
+                    h.score += 2 * confidence + max(0, confidence - 0.69) * 24
+                    if confidence >= 0.9 and command.rank == 1:
+                        h.score += 3
+            hits.sort(key=lambda h: -h.score)
+            for i, h in enumerate(hits, 1):
+                h.rank = i
+        model_dir = os.environ.get("KWR_CROSS_DIR")
+        if model_dir:
+            try:
+                cross.rerank(query, hits, Path(model_dir))
+            except Exception:
+                # The optional native model must never disable keyword retrieval.
+                warnings.append("Cross-encoder unavailable")
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )

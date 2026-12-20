@@ -1,0 +1,77 @@
+"""Rerank small ambiguous groups using local multilingual query/passage pairs."""
+
+import math
+import re
+from functools import lru_cache
+from pathlib import Path
+
+from .japanese import PRODUCTS, profile
+from .models import SearchResult
+
+
+class PairModel:
+    def __init__(self, directory: Path):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 3
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(
+            str(directory / "model_qint8_arm64.onnx"), options, providers=["CPUExecutionProvider"]
+        )
+        self.tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
+        self.tokenizer.enable_padding(pad_token="<pad>", pad_id=1)
+        self.tokenizer.enable_truncation(max_length=48, strategy="longest_first")
+
+    def predict(self, query: str, passages: list[str]) -> list[float]:
+        import numpy as np
+
+        batch = self.tokenizer.encode_batch([(query, p) for p in passages])
+        inputs = {
+            "input_ids": np.array([x.ids for x in batch], dtype=np.int64),
+            "attention_mask": np.array([x.attention_mask for x in batch], dtype=np.int64),
+        }
+        scores = self.session.run(None, inputs)[0].reshape(-1)
+        if len(scores) != len(passages) or not np.isfinite(scores).all():
+            raise ValueError("Invalid cross-encoder output")
+        return scores.tolist()
+
+
+@lru_cache(maxsize=1)
+def load(directory: Path) -> PairModel:
+    return PairModel(directory)
+
+
+def passage(h: SearchResult) -> str:
+    title = h.title.split(" — ")[0].split(" | ")[0].split(" - The Rust")[0]
+    body = h.snippet
+    for marker in ("API documentation\n", "英語版\n", "Always switch to English", "Copy page Copy"):
+        if marker in body:
+            body = body.split(marker, 1)[1]
+    body = re.sub(r"\{\{.*?\}\}|\]\([^)]*\)|[\s*#`]+", " ", body)
+    return title + " " + body.strip().removeprefix(title)
+
+
+def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
+    if not hits:
+        return
+    key, _, _ = profile(query)
+    prefix = "https://" + PRODUCTS[key]
+    scoped = [h for h in hits if h.url.startswith(prefix)]
+    if not scoped:
+        return
+    gap = scoped[0].score - scoped[1].score if len(scoped) > 1 else 0
+    subset = scoped[: (2 if gap >= 2 else 7 if gap < 0.75 else 4)]
+    logits = load(directory).predict(query, [passage(h) for h in subset])
+    # Bounded score adjustment. Do not suppress candidates outside the batch.
+    high = max(logits)
+    # A close race alone is insufficient evidence for a large change.
+    # Use a small adjustment when every pair was judged weak.
+    strength = 1.25 if high >= -2 else 0.5
+    for hit, logit in zip(subset, logits, strict=True):
+        hit.metadata["cross_logit"] = round(logit, 5)
+        hit.score += strength * math.exp((logit - high) / 2.5)
+    hits.sort(key=lambda h: -h.score)
+    for i, h in enumerate(hits, 1):
+        h.rank = i

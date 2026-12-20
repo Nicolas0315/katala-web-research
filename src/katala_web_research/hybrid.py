@@ -85,6 +85,17 @@ class Index:
             self.matrix = data["vectors"]
         if self.matrix.shape != (len(self.urls), 384) or self.urls != sorted(self.urls):
             raise ValueError("Invalid vector index")
+        self.command_urls: list[str] = []
+        self.command_matrix = None
+        commands = directory / "commands.npz"
+        if commands.is_file() and (directory / "commands.json").is_file():
+            with np.load(commands, allow_pickle=False) as data:
+                urls = data["urls"].tolist()
+                matrix = data["vectors"]
+            if matrix.shape != (len(urls), 384):
+                raise ValueError("Invalid command vectors")
+            self.command_urls = urls
+            self.command_matrix = matrix
         weights = directory / "weights.json"
         if not weights.exists():
             weights = Path(__file__).parent / "data" / "e5_weights.json"
@@ -106,8 +117,25 @@ class Index:
         vector = self.model.encode(["query: " + query])[0]
         scores = self.matrix[start:end] @ vector
         similarities = {self.urls[start + i]: float(scores[i]) for i in scores.argsort()[::-1]}
+        shortlist = list(similarities)[:24]
+        if self.command_matrix is not None and key in {"docker", "git", "cargo"}:
+            # Preserve the complete document shortlist. Score a second view only
+            # for commands that exist in both indexes and in the current archive.
+            extra = self.command_matrix @ vector
+            count = 0
+            for i in extra.argsort()[::-1]:
+                cmd = self.command_urls[i]
+                if cmd not in similarities:
+                    continue
+                if cmd not in shortlist:
+                    shortlist.append(cmd)
+                similarities[cmd] = max(similarities[cmd], float(extra[i]))
+                count += 1
+                if count >= 8:
+                    break
+            similarities = dict(sorted(similarities.items(), key=lambda pair: -pair[1]))
         hits: list[SearchResult] = []
-        for url in list(similarities)[:24]:
+        for url in shortlist:
             row = db.conn.execute("SELECT title,substr(content,1,480) FROM pages WHERE url=?", (url,)).fetchone()
             if row:
                 hits.append(SearchResult(title=row[0], url=url, snippet=row[1], source="semantic", rank=len(hits) + 1))
@@ -145,6 +173,18 @@ class Index:
                         hit.score += 1.6
                     if "compose" in symbols and "/compose/" in path:
                         hit.score += 1
+                if key == "rust" and "/book/ch" in path and hints:
+                    chapter = re.sub(r"^ch[0-9]+-[0-9]+-", "", leaf)
+                    if chapter == hints[0].replace(" ", "-"):
+                        hit.score += 3.8
+                    if "-00-" in leaf:
+                        hit.score -= 1
+                    if "redirect" in hit.snippet.lower()[:120]:
+                        hit.score -= 3
+                if key == "javascript" and "/array/" in path and "配列" in query and "型付き" not in query:
+                    hit.score += 1.6
+                if key == "docker" and "/build/" in path and "/ci/" in path and "ci" not in symbols:
+                    hit.score -= 2
                 if key == "linux" and "/admin-guide/" in path:
                     hit.score += 1
                 if key == "rust" and "/book/ch" in path and hints and hints[0].replace(" ", "-") in leaf:
