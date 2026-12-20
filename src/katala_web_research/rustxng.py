@@ -12,7 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, evidence, hybrid, operations, symbols
+from . import cli_index, cross, evidence, hybrid, operations, pairwise, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -170,6 +170,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             hits.sort(key=lambda h: -h.score)
             for i, h in enumerate(hits, 1):
                 h.rank = i
+        try:
+            pairwise.rank(query, hits)
+        except (ValueError, TypeError, OSError, KeyError):
+            warnings.append("Pairwise model unavailable")
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
         if model_dir:

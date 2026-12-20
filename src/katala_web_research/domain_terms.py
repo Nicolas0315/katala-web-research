@@ -16,6 +16,16 @@ _GIT_COMMANDS = frozenset(
 
 # Put specific intents before general nouns such as branch, commit, or file.
 _GIT = (
+    ("clone", "クローン.*(?:サブモジュール|再帰|同時|浅く)"),
+    ("add", "(?:追加予定|追加する意図|intent.to.add)|新規.*(?:ステージせず|差分に)"),
+    ("diff", "(?:リネーム|名前変更|ファイル名).*類似度|類似度.*(?:リネーム|移動|コピー)"),
+    ("worktree", "(?:外付け|作業用フォルダ|作業ツリー).*(?:取り外|ロック|管理情報|複数)|別の作業ディレクトリ"),
+    ("show", "コミット.*(?:中身|ファイル.*内容)|ファイル.*コミット.*内容"),
+    ("diff", "共通祖先.*(?:比較|差分|変更点)|ブランチ.*(?:差分|違い).*比較"),
+    ("switch", "(?:前|直前|元)のブランチ.*(?:戻|移動|切り替)"),
+    ("fetch", "履歴.*(?:深く|深さ|伸ば)|浅い.*(?:解除|延長)"),
+    ("log", "(?:第1|第一|最初の)親.*(?:たど|辿|履歴)"),
+    ("cherry-pick", "元のコミット.*(?:番号|ハッシュ|id).*残"),
     ("blame", "行.*(?:変更した|変更者|最後に|誰が|修正した)|誰.*行.*変更"),
     ("branch", "コミット.*(?:含む|含ん|到達できる).*ブランチ"),
     ("tag", "コミット.*(?:含む|含ん).*タグ"),
@@ -152,6 +162,12 @@ _GIT = (
 )
 
 _CARGO = (
+    ("cargo-test", "テスト.*失敗.*(?:継続|続け|打ち切|残り)|テスト.*(?:並列|直列)"),
+    ("cargo-update", "依存.*(?:版|バージョン).*(?:戻|下げ|更新)|ダウングレード"),
+    ("cargo-package", "パッケージ.*(?:未コミット|含める|アーカイブ|作る)|未コミット.*パッケージ"),
+    ("cargo-new", "新規.*(?:パッケージ|クレート|プロジェクト)|新しい.*(?:パッケージ|クレート).*作"),
+    ("specifying-dependencies", "git.*(?:依存|リビジョン)|依存.*(?:git|コミット|リビジョン|ブランチ)"),
+    ("config", "別名|エイリアス|alias"),
     ("cargo-test", "ドキュメント.*テスト|テスト.*(?:実行|対象|絞|限定|フィルタ)|doctest"),
     (
         "cargo-build",
@@ -230,6 +246,15 @@ _CARGO = (
 )
 
 _RUST = (
+    ("writing tests", "アサート|assert|should_panic|テスト.*書"),
+    ("data types", "タプル.*(?:直接|添字|番号|分解せず|番目)"),
+    ("ownership", "(?:関数|string|文字列).*(?:渡し|渡す|移動).*(?:解放|破棄|使える|使えない)"),
+    ("vectors", "ベクタ.*(?:列挙型|異なる型)|異なる.*ベクタ"),
+    ("recoverable errors with result", "疑問符演算子|はてな演算子|エラー.*伝播"),
+    ("drop", "(?:スコープ|明示的|手動).*(?:破棄|解放)|デストラクタ"),
+    ("shared state", "スレッド.*(?:ロック|arc|共有)|(?:ロック|arc).*スレッド"),
+    ("method syntax", "メソッド.*(?:自動|暗黙).*参照|メソッド.*参照.*自動"),
+    ("lifetime syntax", "構造体.*(?:生存期間|ライフタイム)|ライフタイム.*構造体"),
     ("data types", "(?:整数|数値).*リテラル|桁区切り|数値.*アンダースコア"),
     ("iterators", "イテレート|(?:要素|コレクション).*(?:走査|反復)|iter_mut"),
     ("pattern syntax", "(?:複数|範囲|入れ子).*パターン|パターン.*(?:アーム|範囲|ガード)|マッチガード"),
@@ -341,7 +366,6 @@ _RUST = (
     ("pattern syntax", "分配|分解|分割代入|マッチガード|パターン.*構文"),
     ("if let", r"\b(?:if|while) let\b"),
     ("test organization", "結合テスト|統合テスト|単体テスト"),
-    ("writing tests", "アサート|assert|should_panic|テスト.*書"),
     ("separating modules", "モジュール.*(?:別|分割|ファイル)"),
     ("use keyword", r"\buse\b|スコープ.*持ち込"),
     ("module tree", r"絶対パス|相対パス|\bsuper\b"),
@@ -393,6 +417,7 @@ _RUST = (
 
 
 _TOKIO = (
+    ("channels", "パイプライン|応答.*待たず.*(?:送|要求)"),
     ("setup", "(?:mini.redis|サーバー).*(?:起動|準備|セットアップ)|動作環境"),
     ("channels", "専用タスク.*(?:要求|依頼|受信)|(?:要求|依頼|クライアント).*専用タスク"),
     ("async", "スケジューラ|タスク.*(?:スケジュール|ポーリング)"),
@@ -440,6 +465,14 @@ _TOKIO = (
 )
 
 _DOCKER = (
+    ("down", "(?:compose|コンポーズ).*(?:終了時|停止時|環境ごと).*削除"),
+    ("config", "(?:compose|コンポーズ).*(?:サービス名|環境変数の展開|最終的な設定).*出力"),
+    ("exec", "(?:起動済|実行中|動作中|稼働中).*コマンド.*(?:環境変数|実行)|コンテナ内.*追加.*コマンド"),
+    ("run", "対話.*端末|標準入力.*開いたまま|疑似端末|擬似端末"),
+    ("stop", "停止時.*シグナル|停止.*猶予時間"),
+    ("create", "(?:ネットワーク|ボリューム).*(?:作り|新設|生成)"),
+    ("run", "起動.*(?:ホスト名|環境変数).*指定|(?:単発|一回限り|一度だけ).*コマンド"),
+    ("up", "サービス.*終了コード.*(?:返|受け取|伝え)"),
     ("create", "作(?:るだけ|成だけ|成のみ|成して).*起動.*(?:後|しな)|起動.*(?:せず|しない).*作成"),
     ("update", "(?:コンテナ|稼働|動いている).*再起動ポリシー.*(?:変更|更新)"),
     ("import", "(?:tar|アーカイブ|ファイルシステム).*から.*イメージ.*(?:生成|作る|作成|変換)"),
@@ -563,6 +596,21 @@ _DOCKER = (
 )
 
 _REACT = (
+    ("usereducer", "dispatch.*(?:直後|状態|更新|state|アクション)|アクション.*ディスパッチ"),
+    ("usecallback", "関数.*(?:安定|再利用|同一性|同じ参照)|コールバック.*(?:固定|メモ化)"),
+    ("suspense", "(?:読み込み|ロード).*(?:一緒に|一斉に|まとまって|まとめて|順に表示)|読み込み境界"),
+    ("choosing the state structure", "(?:選択|state|状態).*(?:重複|二重管理|冗長|正規化)|重複.*(?:state|状態)"),
+    ("updating objects in state", "(?:入力|フォーム|state).*(?:プロパティ|フィールド).*更新|計算されたプロパティ"),
+    ("conditional rendering", "論理積|&&|三項演算子|(?:0|ゼロ).*表示.*条件"),
+    ("responding to events", "onclick|クリック.*(?:関数|発火|ハンドラ)|イベント.*(?:親に伝|発火|呼び出)"),
+    ("state as a snapshot", "更新直後.*(?:古い|前の値)|タイマー.*古い.*値"),
+    ("queueing a series of state updates", "連続.*(?:更新|setstate)|更新.*(?:一括|バッチ|まとめて)"),
+    ("extracting state logic into a reducer", "(?:状態|更新).*ロジック.*(?:移動|分離|集約)"),
+    ("forwardref", "親.*ref.*転送|ref.*子.*転送"),
+    ("preserving and resetting state", "(?:状態|state).*(?:残る|残っ|維持|消える)|同じ型.*状態"),
+    ("option", "選択肢.*(?:表示|ラベル).*(?:送信|値)|選択肢.*送信"),
+    ("prefetchdns", "名前解決.*(?:先に|先行|先読み)"),
+    ("rendertopipeablestream", "node.*(?:html|ストリーミング).*ストリーム|node.*ストリーミング"),
     ("useeffect", "エフェクト.*(?:タイマー|再接続|依存|解除|クリーンアップ)"),
     ("usestate", "(?:前回|以前).*値.*(?:state|状態)|レンダー中.*(?:更新|記録)"),
     ("children", "(?:子要素|子ノード|children).*(?:配列|数え|個数|変換|列挙|一つだけ)"),
@@ -742,15 +790,15 @@ def domain_terms(query: str) -> list[str]:
         rules = _REACT
         api_names = {term for term, _ in rules}
         explicit = [word for word in words if word in api_names]
+    elif "cargo" in words or "build.rs" in text:
+        rules = _CARGO
+        explicit = []
     elif "git" in words or ".gitignore" in text:
         rules = _GIT
         command = re.search(r"\bgit\s+([a-z-]+)", text, re.ASCII)
         explicit = [command[1]] if command and command[1] in _GIT_COMMANDS else []
         if not explicit:
             explicit = [w for w in words if w in _GIT_COMMANDS]
-    elif "cargo" in words or "build.rs" in text:
-        rules = _CARGO
-        explicit = []
     elif "rust" in words or "rustlang" in words:
         rules = _RUST
         explicit = []

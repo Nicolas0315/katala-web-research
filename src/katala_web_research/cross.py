@@ -54,6 +54,21 @@ def passage(h: SearchResult) -> str:
     return title + " " + body.strip().removeprefix(title)
 
 
+def leaders(scoped: list[SearchResult]) -> list[SearchResult]:
+    # Compare independent first choices. Section and sparse ranks can occur
+    # below the initial shortlist, so collect candidates before truncating.
+    votes = []
+    seen: set[str] = set()
+    for h in scoped:
+        ranks = h.metadata.get("engine_ranks", {})
+        first = {name for name in ("semantic", "rustxng", "sparse", "identifier", "cli") if ranks.get(name) == 1}
+        if h.metadata.get("section_rank") == 1:
+            first.add("section")
+        votes.extend([h] * len(first - seen))
+        seen.update(first)
+    return votes
+
+
 def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
     if not hits:
         return
@@ -63,7 +78,7 @@ def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
     if not scoped:
         return
     gap = scoped[0].score - scoped[1].score if len(scoped) > 1 else 0
-    # The maximum pairwise correction is 1.25. A larger lead cannot be
+    # Without conflict the maximum correction is 1.25. A larger lead cannot be
     # overturned. A short candidate list with weak evidence is uncertain.
     low = gap < 1.25 if len(scoped) > 1 else scoped[0].score < 1.25
     # Only scoped candidates get a boost. If an outside result leads,
@@ -72,18 +87,41 @@ def rerank(query: str, hits: list[SearchResult], directory: Path) -> None:
     if hits[0] is not scoped[0]:
         margin = hits[0].score - scoped[0].score
         low = margin < 1.25
+    votes = leaders(scoped)
+    dissent = sum(h is not scoped[0] for h in votes)
+    conflict = (
+        len(votes) >= 2 and dissent >= 2 and dissent * 2 >= len(votes) and "operation_target" not in scoped[0].metadata
+    )
+    if os.getenv("KWR_CONSENSUS") == "0":
+        conflict = False
+    extended = conflict and margin < 3.5
+    low = low or extended
+    scoped[0].metadata.update(engine_votes=len(votes), engine_dissent=dissent)
     run = low or os.environ.get("KWR_CROSS_MODE") == "always"
     scoped[0].metadata.update(cross_decision="run" if run else "skip", score_gap=round(margin, 4))
     if not run:
         return
     subset = scoped[: (2 if gap >= 2 else 7 if gap < 0.75 else 4)]
+    if extended:
+        subset = scoped[:6]
+        for contender in votes + scoped[6:10]:
+            if len(subset) >= 10:
+                break
+            if contender not in subset:
+                subset.append(contender)
     logits = load(directory).predict(query, [passage(h) for h in subset])
     # Bounded score adjustment. Do not suppress candidates outside the batch.
     high = max(logits)
     # A close race alone is insufficient evidence for a large change.
     # Use a small adjustment when every pair was judged weak.
     strength = 1.25 if high >= -2 else 0.5
+    if extended:
+        # A nearly flat distribution is weak evidence even when all
+        # passages scored highly. Bound the effect of isolated CE errors.
+        spread = high - min(logits)
+        strength = (3.5 if high >= -2 else 1.0) * min(1.0, spread / 4)
     for hit, logit in zip(subset, logits, strict=True):
+        hit.metadata["cross_batch"] = len(subset)
         hit.metadata["cross_logit"] = round(logit, 5)
         hit.score += strength * math.exp((logit - high) / 2.5)
     hits.sort(key=lambda h: -h.score)
