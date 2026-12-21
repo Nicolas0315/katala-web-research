@@ -15,7 +15,7 @@ def listener(path: Path):
     with socket.socket(socket.AF_UNIX) as server:
         directory = os.open(path.parent, os.O_RDONLY)
         try:
-            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(directory, fcntl.LOCK_EX)
             try:
                 old = path.lstat()
             except FileNotFoundError:

@@ -18,7 +18,12 @@ if __name__ == "__main__":
         model_dir, local_files_only=True, attn_implementation="eager"
     )
     model.requires_grad_(False)
-    model.roberta.encoder.layer[-2:].requires_grad_(True)
+    modern = model.config.model_type == "modernbert"
+    if modern:
+        model.model.layers[-2:].requires_grad_(True)
+        model.head.requires_grad_(True)
+    else:
+        model.roberta.encoder.layer[-2:].requires_grad_(True)
     model.classifier.requires_grad_(True)
     model.to("mps").train()
     desc = {u.rstrip("/"): s for u, s, *_ in json.loads((root / "e5/purpose.json").read_text())}
@@ -52,5 +57,5 @@ if __name__ == "__main__":
     print(len(samples), len(losses), sum(p.numel() for p in params), sum(losses) / len(losses))
     save_file(
         {n: p.detach().cpu().contiguous() for n, p in model.named_parameters() if p.requires_grad},
-        root / "neural/tuned.safetensors",
+        root / (f"neural/{model_dir.name}.safetensors" if modern else "neural/tuned.safetensors"),
     )

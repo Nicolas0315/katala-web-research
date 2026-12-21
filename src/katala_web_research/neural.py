@@ -8,9 +8,10 @@ from pathlib import Path
 
 from .archive import Archive
 from .models import SearchResult
+from .sections import SectionQuery
 
 
-def fetch(endpoint: str, query: str, prefix: str, mode: str) -> list:
+def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -> list:
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)
         client.connect(endpoint)
@@ -62,3 +63,43 @@ def boost(hits: list[SearchResult], extra: list[SearchResult]) -> None:
     hits.sort(key=lambda h: -h.score)
     for i, h in enumerate(hits, 1):
         h.rank = i
+
+
+def rerank(
+    endpoint: str, query: str, prefix: str, hits: list[SearchResult], archive: Path, context: SectionQuery, mode: str
+) -> None:
+    """Score a shared shortlist. Keep section evidence local to this request."""
+    chosen = []
+    pairs = []
+    offsets = []
+    with closing(Archive(archive, read_only=True)) as db:
+        for hit in hits:
+            if not hit.url.startswith(prefix):
+                continue
+            lo, length = 0, 0
+            if mode != "intro":
+                span = context.locate(hit.url)
+                if span:
+                    lo, end = span
+                    length = min(end - lo, 180)
+            row = db.conn.execute(
+                "SELECT substr(content,?,?) FROM pages WHERE url=?", (lo + 1, length, hit.url)
+            ).fetchone()
+            if row is None:
+                continue
+            chosen.append(hit)
+            pairs.append([hit.url, " ".join(row[0].split())])
+            offsets.append(lo if length else None)
+            if len(chosen) == 8:
+                break
+    if not chosen:
+        return
+    rows = fetch(endpoint, query, prefix, pairs)
+    if [row[0] for row in rows] != [h.url for h in chosen] or any(r[2] is None for r in rows):
+        raise ValueError("Incomplete fused response")
+    for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
+        hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
+        hit.score += 12 / (1 + math.exp(-min(30, max(-30, row[2]))))
+    hits.sort(key=lambda h: -h.score)
+    for rank, hit in enumerate(hits, 1):
+        hit.rank = rank
