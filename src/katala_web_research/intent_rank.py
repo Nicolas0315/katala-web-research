@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import diverse
+from . import diverse, focused
 from .models import SearchResult
 from .purpose import LEX
 from .shortlist import WEIGHTS, features, terms
@@ -141,6 +141,7 @@ def route(hits: list[SearchResult]) -> int:
 def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> int:
     docs = descriptions(directory)
     intent = split(expand(query))
+    pair = focused.parse(query) if mode == "focused" else None
     pool = [h for h in hits if "pool_rank" in h.metadata]
     for h in pool:
         x = vector(intent, h, docs.get(h.url, ""))
@@ -149,12 +150,17 @@ def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> in
         logit = sum(a * b for a, b in zip(x, COEFFICIENTS, strict=True))
         h.metadata.update(object_match=x[15], action_match=x[16], action_conflict=x[18], intent_score=logit)
         h.score = 0.50 * h.score + 2.5 * logit
-        if mode in diverse.MODES and mode != "noscope":
+        if pair is not None:
+            h.metadata.update(scope=focused.scope(query, h), pair_boost=focused.boost(pair, h))
+            h.score += 2 * h.metadata["scope"] + h.metadata["pair_boost"]
+        elif mode in diverse.MODES and mode != "noscope":
             h.metadata["scope"] = diverse.scope(query, h)
             h.score += 3.5 * h.metadata["scope"]
     pool.sort(key=lambda h: -h.score)
     hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
     size = route(pool) if mode != "fixed8" else min(8, len(pool))
+    if pair is not None and len(pool) > 1:
+        size = focused.budget(size, pool[0].score - pool[1].score)
     for i, h in enumerate(hits, 1):
         h.rank = i
         if i <= len(pool):

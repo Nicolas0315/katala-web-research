@@ -123,7 +123,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                     matches = headings(db, query)
                     if cascade and fused != "noindex" and directory and key:
                         try:
-                            concepts = shortlist.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
+                            concepts = shortlist.retrieve(
+                                db, Path(directory), query, "https://" + PRODUCTS[key], paired=fused == "focused"
+                            )
                             groups.append(concepts)
                         except (OSError, sqlite3.Error):
                             warnings.append("Concept index unavailable")

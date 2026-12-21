@@ -9,6 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import focused
 from .archive import Archive
 from .japanese import LEXICON
 from .models import SearchResult
@@ -298,11 +299,17 @@ if __name__ == "__main__":
     build(Path(sys.argv[1]))
 
 
-def retrieve(db: Archive, directory: Path, query: str, prefix: str) -> list[SearchResult]:
+def retrieve(db: Archive, directory: Path, query: str, prefix: str, *, paired: bool = False) -> list[SearchResult]:
     scores: dict[str, float] = defaultdict(float)
     path = (directory / "concepts.sqlite").resolve()
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as index:
-        for word in sorted(expand(query))[:64]:
+        words = expand(query)
+        if paired:
+            objects, actions = focused.parse(query)
+            if objects and actions:
+                words.update(objects | actions)
+                words.update(k for k, v in focused.ALIASES.items() if v in actions)
+        for word in sorted(words)[:64]:
             rows = index.execute(
                 "SELECT url,weight FROM terms WHERE term=? AND url>=? AND url<? LIMIT 401",
                 (word, prefix, prefix[:-1] + "0"),

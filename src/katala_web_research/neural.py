@@ -3,6 +3,7 @@
 import json
 import math
 import socket
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -74,7 +75,7 @@ def rerank(
     pairs = []
     offsets = []
     candidates = hits
-    if mode in diverse.MODES and mode != "contiguous":
+    if mode in diverse.MODES and mode not in ("contiguous", "focused"):
         pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
         candidates = diverse.choose(pool, pool[0].metadata.get("gpu_limit", 8)) if pool else []
     with closing(Archive(archive, read_only=True)) as db:
@@ -101,10 +102,14 @@ def rerank(
                 break
     if not chosen:
         return
+    before = time.perf_counter()
     rows = fetch(endpoint, query, prefix, pairs)
+    elapsed = (time.perf_counter() - before) * 1000
     if [row[0] for row in rows] != [h.url for h in chosen] or any(r[2] is None for r in rows):
         raise ValueError("Incomplete fused response")
     for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
+        if mode == "focused":
+            hit.metadata["rerank_rpc_ms"] = round(elapsed, 3)
         hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
         hit.score += 12 / (1 + math.exp(-min(30, max(-30, row[2]))))
     hits.sort(key=lambda h: ("pool_rank" not in h.metadata, -h.score))
