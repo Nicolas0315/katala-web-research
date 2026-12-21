@@ -12,7 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, definitions, evidence, hybrid, neural, operations, pairwise, symbols
+from . import cli_index, cross, definitions, evidence, hybrid, neural, operations, pairwise, shortlist, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -83,7 +83,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    if fused not in ("1", "intro"):
+    cascade = fused in ("adaptive", "always", "cpu", "noindex")
+    concepts: list[SearchResult] = []
+    if not cascade and fused not in ("1", "intro"):
         fused = None
     context = SectionQuery()
     key = profile(query)[0]
@@ -105,6 +107,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             try:
                 with closing(Archive(archive, read_only=True)) as db:
                     matches = headings(db, query)
+                    if cascade and fused != "noindex" and directory and key:
+                        try:
+                            concepts = shortlist.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
+                            groups.append(concepts)
+                        except (OSError, sqlite3.Error):
+                            warnings.append("Concept index unavailable")
                     if directory and profile(query)[0]:
                         try:
                             index = hybrid.load(Path(directory))
@@ -228,7 +236,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("Pairwise model unavailable")
         if extra:
             neural.boost(hits, extra)
-        if fused and endpoint and key and archive and extra:
+        request_gpu = True
+        if cascade and key:
+            uncertain = shortlist.select(hits, concepts, "https://" + PRODUCTS[key])
+            request_gpu = fused == "always" or (fused != "cpu" and uncertain)
+        if request_gpu and fused and endpoint and key and archive and extra:
             try:
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
             except (OSError, ValueError, TypeError, sqlite3.Error):
