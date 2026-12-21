@@ -1,13 +1,15 @@
 """Pairwise intent scoring on a source-diverse pool, before optional GPU inference."""
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
 from .models import SearchResult
 from .purpose import LEX
-from .shortlist import WEIGHTS, expand, features, terms
+from .shortlist import WEIGHTS, features, terms
+from .shortlist import expand as expand_terms
 
 VERBS = set(LEX[1]) | set(
     "export import restore restart pause resume enable disable mount attach detach connect disconnect inspect prune push pull publish install uninstall upgrade redirect compress render download upload repeat rotate reverse".split()
@@ -63,6 +65,13 @@ COEFFICIENTS: list[float] = [
     0.332423,
     0.0,
 ]
+
+
+def expand(query: str) -> set[str]:
+    words = expand_terms(query)
+    # Japanese particles can directly follow a command.
+    words.update(token for token in re.findall(r"[a-z0-9_]+", query.casefold()) if len(token) == 2 and token in ALIASES)
+    return words
 
 
 def split(words: set[str]) -> tuple[set[str], set[str]]:

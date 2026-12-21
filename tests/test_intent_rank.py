@@ -39,3 +39,8 @@ class IntentTests(unittest.TestCase):
         ir.rank("ファイルを削除したい", hits, None, "fixed8")
         self.assertEqual(hits[0].title, "remove")
         self.assertEqual(hits[0].metadata["gpu_limit"], 2)
+
+    def test_short_aliases(self):
+        for text, action in (("git rm file", "remove"), ("Docker LS container", "list"), ("Gitでrmを使う", "remove")):
+            self.assertIn(action, ir.split(ir.expand(text))[1])
+        self.assertFalse(ir.split(ir.expand("forms tools"))[1])
