@@ -153,21 +153,34 @@ def tokens(text: str) -> set[str]:
     return found
 
 
-@lru_cache(maxsize=2)
+def generation(path: Path) -> tuple[int, int, int]:
+    state = path.stat()
+    return state.st_dev, state.st_ino, state.st_ctime_ns
+
+
 def catalog(path: Path) -> list[tuple[str, str]]:
+    return _catalog(path, generation(path))
+
+
+@lru_cache(maxsize=2)
+def _catalog(path: Path, version: tuple[int, int, int]) -> list[tuple[str, str]]:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
         return conn.execute("SELECT url,title FROM docs ORDER BY id").fetchall()
 
 
 def retrieve(db: Archive, directory: Path, query: str, prefix: str) -> list[SearchResult]:
     path = (directory / "chunks.sqlite").resolve()
-    docs = catalog(path)
+    version = generation(path)
+    docs = _catalog(path, version)
     words = tokens(query) | expand(query)
     for key, *vals in TERMS:
         if key in query:
             words.update(vals)
     scores: dict[int, float] = defaultdict(float)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        # The connection pins the file. Reject a swap between the two opens.
+        if generation(path) != version:
+            raise sqlite3.OperationalError("Section index replaced during lookup")
         for word in sorted(words)[:80]:
             row = conn.execute(
                 "SELECT n,ids FROM postings WHERE host=? AND term=?", (urlsplit(prefix).netloc, word)
