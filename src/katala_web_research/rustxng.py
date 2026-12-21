@@ -110,7 +110,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 endpoint,
                 query,
                 "https://" + PRODUCTS[key],
-                "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
+                "goals" if fused == "goals" else "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
             )
             if endpoint and directory and archive and key
             else None
@@ -124,7 +124,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                     if cascade and fused != "noindex" and directory and key:
                         try:
                             concepts = shortlist.retrieve(
-                                db, Path(directory), query, "https://" + PRODUCTS[key], paired=fused == "focused"
+                                db,
+                                Path(directory),
+                                query,
+                                "https://" + PRODUCTS[key],
+                                paired=fused in ("focused", "goals"),
                             )
                             groups.append(concepts)
                         except (OSError, sqlite3.Error):
@@ -179,7 +183,18 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("Local RustXNG unavailable")
         if gpu is not None and archive:
             try:
-                extra = neural.resolve(archive, gpu.result())
+                rows = gpu.result()
+                if fused == "goals":
+                    if len(rows) % 2:
+                        raise ValueError("Incomplete goal results")
+                    mid = len(rows) // 2
+                    goals = neural.resolve(archive, rows[mid:])
+                    for h in goals:
+                        h.source = "goals"
+                        h.metadata = {"goal_similarity": h.metadata["ruri"]}
+                    groups.append(goals)
+                    rows = rows[:mid]
+                extra = neural.resolve(archive, rows)
                 groups.append(extra)
             except (OSError, ValueError, TypeError, sqlite3.Error):
                 warnings.append("Shared GPU unavailable")

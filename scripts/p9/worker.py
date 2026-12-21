@@ -50,6 +50,21 @@ class Worker:
             if not np.array_equal(np.asarray(self.urls)[self.ids], data["urls"]):
                 raise ValueError("Example mismatch")
             self.examples = data["vectors"]
+        self.goals = None
+        index = root / "neural/goals.npz"
+        if index.exists():
+            weights = np.load(root / "neural/goal_weights.npy", allow_pickle=False)
+            with np.load(index, allow_pickle=False) as data:
+                vectors = data["vectors"]
+                if (
+                    data["urls"].tolist() != self.urls
+                    or vectors.shape != (len(self.urls), 2, self.docs.shape[1])
+                    or weights.shape != (3,)
+                ):
+                    raise ValueError("Goal index mismatch")
+                self.goals = self.docs * weights[0] + vectors[:, 0] * weights[1] + vectors[:, 1] * weights[2]
+                if not np.isfinite(self.goals).all():
+                    raise ValueError("Nonfinite goal index")
 
     @torch.inference_mode()
     def infer(self, requests):
@@ -76,7 +91,13 @@ class Worker:
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
             best = scores.argsort()[::-1][:16]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
-            if mode != "noce":
+            if mode == "goals":
+                if self.goals is None:
+                    raise ValueError("Goal index missing")
+                sims = self.goals[lo:hi] @ v
+                more = sims.argsort()[::-1][:16]
+                rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
+            elif mode != "noce":
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -84,7 +105,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode != "noce":
+                if mode not in ("goals", "noce"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -126,7 +147,7 @@ def serve(worker, path):
                             for url, section in mode
                         ):
                             raise ValueError("Invalid passages")
-                    elif mode not in ("full", "noce", "noqa"):
+                    elif mode not in ("full", "noce", "noqa", "goals"):
                         raise ValueError("Invalid mode")
                     requests.append(request)
                 start = time.perf_counter()

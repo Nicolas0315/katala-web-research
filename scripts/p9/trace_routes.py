@@ -1,0 +1,58 @@
+"""Measure candidate coverage in a serial offline replay, outside the timed benchmark."""
+
+from contextlib import ExitStack, contextmanager
+from threading import Lock
+from time import perf_counter
+from unittest.mock import patch
+
+
+@contextmanager
+def trace(engine):
+    records = {}
+    lock = Lock()
+
+    def wrap(name, fn):
+        def measure(*args, **kwargs):
+            start = perf_counter()
+            result = fn(*args, **kwargs)
+            ms = (perf_counter() - start) * 1000
+            key = name
+            if name == "worker":
+                key = "cross_rpc" if isinstance(args[3], list) else "vector_rpc"
+                urls = [r[0] for r in result]
+                if args[3] == "goals":
+                    mid = len(urls) // 2
+                    with lock:
+                        records["goals"] = (None, urls[mid:])
+                        records["ruri"] = (None, urls[:mid])
+            elif name == "hybrid":
+                urls = [h.url for h in result[0]]
+            else:
+                urls = [h.url for h in result]
+            with lock:
+                elapsed, prior = records.get(key, (0.0, []))
+                records[key] = (elapsed + ms, prior + urls)
+            return result
+
+        return measure
+
+    with ExitStack() as stack:
+        index = engine.hybrid.load
+        for key, obj, method in [
+            ("rustxng", engine, "fetch"),
+            ("titles", engine, "headings"),
+            ("concept", engine.shortlist, "retrieve"),
+            ("archive", engine.Archive, "query"),
+            ("worker", engine.neural, "fetch"),
+            ("sparse", engine.evidence, "find"),
+            ("symbols", engine.symbols, "find"),
+            ("definition", engine.definitions, "find"),
+            ("cli", engine.cli_index, "find"),
+        ]:
+            stack.enter_context(patch.object(obj, method, wrap(key, getattr(obj, method))))
+        import os
+        from pathlib import Path
+
+        cls = type(index(Path(os.environ["KWR_E5_DIR"])))
+        stack.enter_context(patch.object(cls, "candidates", wrap("hybrid", cls.candidates)))
+        yield records
