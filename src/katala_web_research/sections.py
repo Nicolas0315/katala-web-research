@@ -3,7 +3,9 @@
 import re
 import sqlite3
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 HEADING = re.compile(r"(?m)^(?:#{1,6} +[^\n]+|[^\n]{1,180}¶[ \t]*|[A-Z][A-Z /-]{2,45}|[^\n]{2,100}\n[=-]{4,})$")
 PLAIN = re.compile(r"(?m)^(?=[A-Zァ-ヶ一-龥ぁ-ん])[^\n。;{}<>.]{3,58}$")
@@ -132,6 +134,17 @@ class SectionIndex:
         ):
             raise ValueError("Invalid section index")
         self.urls = urls
+        self.by_url = {url: i for i, url in enumerate(urls)}
+
+    def locate(self, url: str, vector) -> tuple[int, int] | None:
+        page = self.by_url.get(url)
+        if page is None:
+            return None
+        lo, hi = self.ids.searchsorted([page, page + 1])
+        if lo == hi:
+            return None
+        pos = lo + (self.matrix[lo:hi] @ vector).argmax()
+        return int(self.starts[pos]), int(self.ends[pos])
 
     def best(self, vector, start: int, end: int) -> dict[str, tuple[int, int, float]]:
         lo, hi = self.ids.searchsorted([start, end])
@@ -145,3 +158,14 @@ class SectionIndex:
                 if len(output) >= 16:
                     break
         return output
+
+
+@dataclass
+class SectionQuery:
+    """One request's embedding, kept out of the shared index and response."""
+
+    index: SectionIndex | None = None
+    vector: Any = None
+
+    def locate(self, url: str) -> tuple[int, int] | None:
+        return self.index.locate(url, self.vector) if self.index is not None else None

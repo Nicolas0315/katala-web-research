@@ -48,3 +48,29 @@ class NeuralTests(unittest.TestCase):
             with self.assertRaises(FileExistsError), listener(path):
                 self.fail("replaced file")
             self.assertEqual(path.read_text(), "keep")
+
+    @patch("katala_web_research.neural.Archive")
+    @patch("katala_web_research.neural.fetch")
+    def test_fused_section_and_atomic_validation(self, fetch, archive):
+        from pathlib import Path
+        from unittest.mock import Mock
+
+        prefix = "https://git-scm.com/docs/"
+        urls = [prefix + "git-add", prefix + "git-status"]
+        hits = [SearchResult(title=u, url=u, source="archive", score=2 - i) for i, u in enumerate(urls)]
+        section = Mock()
+        section.locate.return_value = (35, 900)
+        sql = archive.return_value.conn.execute
+        sql.return_value.fetchone.return_value = ("body\ntext",)
+        args = ("/socket", "Git", prefix, hits, Path("db"), section, "1")
+        fetch.return_value = [[urls[1], 0, 3], [urls[0], 0, -3]]
+        with self.assertRaises(ValueError):
+            neural.rerank(*args)
+        self.assertEqual(hits[0].score, 2)
+        fetch.return_value.reverse()
+        neural.rerank(*args)
+        self.assertEqual(fetch.call_args.args[-1][0], [urls[0], "body text"])
+        self.assertEqual(sql.call_args.args[1], (36, 180, urls[1]))
+        self.assertEqual(hits[0].url, urls[1])
+        self.assertEqual(hits[0].metadata["gpu_section_start"], 35)
+        self.assertEqual(hits[0].rank, 1)

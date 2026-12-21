@@ -18,6 +18,7 @@ from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
 from .models import SearchResult
 from .rank import _dedupe_key
+from .sections import SectionQuery
 
 
 def fuse(groups: list[list[SearchResult]], matches: list[SearchResult]) -> list[SearchResult]:
@@ -81,10 +82,20 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     candidates: list[SearchResult] = []
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
+    fused = os.getenv("KWR_FUSED")
+    if fused not in ("1", "intro"):
+        fused = None
+    context = SectionQuery()
     key = profile(query)[0]
     with ThreadPoolExecutor(max_workers=4) as pool:
         gpu = (
-            pool.submit(neural.fetch, endpoint, query, "https://" + PRODUCTS[key], os.getenv("KWR_GPU_MODE", "full"))
+            pool.submit(
+                neural.fetch,
+                endpoint,
+                query,
+                "https://" + PRODUCTS[key],
+                "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
+            )
             if endpoint and directory and archive and key
             else None
         )
@@ -97,7 +108,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                     if directory and profile(query)[0]:
                         try:
                             index = hybrid.load(Path(directory))
-                            candidates, scores = index.candidates(db, query)
+                            candidates, scores = (
+                                index.candidates(db, query, context) if fused else index.candidates(db, query)
+                            )
                             if index.section_warning is True:
                                 warnings.append("Section index unavailable")
                             if getattr(index, "prototype_warning", False) is True:
@@ -215,6 +228,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("Pairwise model unavailable")
         if extra:
             neural.boost(hits, extra)
+        if fused and endpoint and key and archive and extra:
+            try:
+                neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
+            except (OSError, ValueError, TypeError, sqlite3.Error):
+                warnings.append("Fused GPU reranker unavailable")
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
         if model_dir and not extra:

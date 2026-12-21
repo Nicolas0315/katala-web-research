@@ -17,7 +17,7 @@ from .japanese import PRODUCTS, profile
 from .models import SearchResult
 from .prototypes import Prototypes
 from .rank import _dedupe_key
-from .sections import SectionIndex
+from .sections import SectionIndex, SectionQuery
 
 
 def compact(text: str) -> str:
@@ -146,7 +146,9 @@ class Index:
         ):
             raise ValueError("Invalid relevance weights")
 
-    def candidates(self, db: Archive, query: str) -> tuple[list[SearchResult], dict[str, float]]:
+    def candidates(
+        self, db: Archive, query: str, context: SectionQuery | None = None
+    ) -> tuple[list[SearchResult], dict[str, float]]:
         key, _, _ = profile(query)
         prefix = "https://" + PRODUCTS[key]
         start = bisect_left(self.urls, prefix)
@@ -176,6 +178,8 @@ class Index:
                 if count >= 12:
                     break
             similarities = dict(sorted(similarities.items(), key=lambda pair: -pair[1]))
+        if context is not None and self.sections is not None:
+            context.index, context.vector = self.sections, vector
         passages = self.sections.best(vector, start, end) if self.sections is not None else {}
         learned = self.prototypes.best(vector, prefix) if self.prototypes is not None else {}
         intentions = self.purpose.search(query, vector, start, end) if self.purpose is not None else {}

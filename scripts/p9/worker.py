@@ -27,12 +27,13 @@ class Worker:
             cross, local_files_only=True, attn_implementation="eager"
         )
         if tuned:
-            delta = load_file(root / "neural/tuned.safetensors")
-            expected = {
-                n
-                for n, _ in self.model.named_parameters()
-                if n.startswith(("roberta.encoder.layer.10.", "roberta.encoder.layer.11.", "classifier."))
-            }
+            modern = self.model.config.model_type == "modernbert"
+            name = Path(cross).name if modern else "tuned"
+            delta = load_file(root / f"neural/{name}.safetensors")
+            last = self.model.config.num_hidden_layers
+            prefix = "model.layers" if modern else "roberta.encoder.layer"
+            layers = (f"{prefix}.{last - 2}.", f"{prefix}.{last - 1}.", "classifier.", "head.")
+            expected = {n for n, _ in self.model.named_parameters() if n.startswith(layers)}
             if set(delta) != expected:
                 raise ValueError("Unexpected fine-tuned layers")
             self.model.load_state_dict(delta, strict=False)
@@ -51,10 +52,21 @@ class Worker:
 
     @torch.inference_mode()
     def infer(self, requests):
-        qv = encode(self.encoder, self.tokenizer, ["検索クエリ: " + x[0] for x in requests])
+        texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
+        qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
         pairs = []
         results = []
-        for (query, prefix, mode), v in zip(requests, qv, strict=True):
+        for query, prefix, mode in requests:
+            if isinstance(mode, list):
+                rows = []
+                for url, section in mode:
+                    desc = self.desc[url]
+                    passage = desc[:56] + " " + section if section else desc
+                    pairs.append((query, passage))
+                    rows.append([url, 0, None])
+                results.append(rows)
+                continue
+            v = next(qv)
             lo = bisect_left(self.urls, prefix)
             hi = bisect_left(self.urls, prefix[:-1] + "0")
             scores = self.docs[lo:hi] @ v
@@ -73,7 +85,7 @@ class Worker:
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
                 if mode != "noce":
-                    for row in rows[:6]:
+                    for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
         return results
@@ -95,13 +107,27 @@ def serve(worker, path):
                     sockets.append(conn)
                     conn.settimeout(1)
                     with conn.makefile("rb") as reader:
-                        request = json.loads(reader.readline(4096))
+                        request = json.loads(reader.readline(131072))
                     if (
-                        len(request) != 3
-                        or not all(isinstance(v, str) for v in request)
+                        not isinstance(request, list)
+                        or len(request) != 3
+                        or not all(isinstance(v, str) for v in request[:2])
                         or not request[1].endswith("/")
                     ):
                         raise ValueError("bad input")
+                    mode = request[2]
+                    if isinstance(mode, list):
+                        if not 1 <= len(mode) <= 16 or any(
+                            not isinstance(url, str)
+                            or not url.startswith(request[1])
+                            or url not in worker.desc
+                            or not isinstance(section, str)
+                            or len(section) > 480
+                            for url, section in mode
+                        ):
+                            raise ValueError("Invalid passages")
+                    elif mode not in ("full", "noce", "noqa"):
+                        raise ValueError("Invalid mode")
                     requests.append(request)
                 start = time.perf_counter()
                 answers = worker.infer(requests)
