@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import adapter
+from . import adapter, purpose
 from .archive import Archive
 from .concepts import concepts
 from .japanese import PRODUCTS, profile
@@ -93,6 +93,9 @@ class Index:
         self.adapter = None
         if (directory / "adapter.npy").is_file() and os.getenv("KWR_ADAPTER") != "0":
             self.adapter = adapter.load(directory)
+        self.purpose = None
+        if os.getenv("KWR_PURPOSE") != "0" and (directory / "purpose.json").is_file():
+            self.purpose = purpose.Purpose(directory, self.urls)
         self.page_model = None
         if alternate := os.getenv("KWR_PAGE_MODEL_DIR"):
             page_dir = Path(alternate)
@@ -175,6 +178,10 @@ class Index:
             similarities = dict(sorted(similarities.items(), key=lambda pair: -pair[1]))
         passages = self.sections.best(vector, start, end) if self.sections is not None else {}
         learned = self.prototypes.best(vector, prefix) if self.prototypes is not None else {}
+        intentions = self.purpose.search(query, vector, start, end) if self.purpose is not None else {}
+        for url in intentions:
+            if url not in shortlist:
+                shortlist.append(url)
         for url in learned:
             if url in similarities and url not in shortlist:
                 shortlist.append(url)
@@ -189,6 +196,8 @@ class Index:
             ).fetchone()
             if row:
                 hit = SearchResult(title=row[0], url=url, snippet=row[1], source="semantic", rank=len(hits) + 1)
+                if url in intentions:
+                    hit.metadata["purpose_score"] = intentions[url]
                 if url in learned:
                     hit.metadata["prototype_cosine"] = round(learned[url], 6)
                 if url in passages:
