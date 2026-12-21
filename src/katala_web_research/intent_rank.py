@@ -141,7 +141,7 @@ def route(hits: list[SearchResult]) -> int:
 def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> int:
     docs = descriptions(directory)
     intent = split(expand(query))
-    pair = focused.parse(query) if mode == "focused" else None
+    pair = focused.parse(query) if mode in ("focused", "goals") else None
     pool = [h for h in hits if "pool_rank" in h.metadata]
     for h in pool:
         x = vector(intent, h, docs.get(h.url, ""))
@@ -156,6 +156,10 @@ def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> in
         elif mode in diverse.MODES and mode != "noscope":
             h.metadata["scope"] = diverse.scope(query, h)
             h.score += 3.5 * h.metadata["scope"]
+        if mode == "goals":
+            position = h.metadata.get("engine_ranks", {}).get("goals")
+            if position:
+                h.score += 6 / position**0.5
     pool.sort(key=lambda h: -h.score)
     hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
     size = route(pool) if mode != "fixed8" else min(8, len(pool))
