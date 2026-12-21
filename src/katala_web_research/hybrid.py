@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import adapter
 from .archive import Archive
 from .concepts import concepts
 from .japanese import PRODUCTS, profile
@@ -89,6 +90,9 @@ class Index:
             self.matrix = data["vectors"]
         if self.matrix.shape != (len(self.urls), 384) or self.urls != sorted(self.urls):
             raise ValueError("Invalid vector index")
+        self.adapter = None
+        if (directory / "adapter.npy").is_file() and os.getenv("KWR_ADAPTER") != "0":
+            self.adapter = adapter.load(directory)
         self.page_model = None
         if alternate := os.getenv("KWR_PAGE_MODEL_DIR"):
             page_dir = Path(alternate)
@@ -148,6 +152,8 @@ class Index:
             return [], {}
         vector = self.model.encode(["query: " + query])[0]
         page_vector = self.page_model.encode(["query: " + query])[0] if self.page_model else vector
+        if self.page_model is None and self.adapter is not None:
+            page_vector = adapter.adapt(vector, self.adapter)
         scores = self.matrix[start:end] @ page_vector
         similarities = {self.urls[start + i]: float(scores[i]) for i in scores.argsort()[::-1]}
         shortlist = list(similarities)[:36]
