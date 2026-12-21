@@ -37,8 +37,8 @@ if __name__ == "__main__":
             continue
         prefix = "https://" + PRODUCTS[key]
         ids = [i for i, u in enumerate(urls) if u.startswith(prefix)]
-        gold = {u.rstrip("/") for u in q["gold"]}
-        y = np.array([urls[i].rstrip("/") in gold for i in ids], dtype=bool)
+        gold = {u.split("#", 1)[0].rstrip("/") for u in q["gold"]}
+        y = np.array([urls[i].split("#", 1)[0].rstrip("/") in gold for i in ids], dtype=bool)
         if not y.any() or y.all():
             continue
         scores = docs[ids] @ v
