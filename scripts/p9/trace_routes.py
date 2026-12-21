@@ -42,6 +42,7 @@ def trace(engine):
             ("rustxng", engine, "fetch"),
             ("titles", engine, "headings"),
             ("concept", engine.shortlist, "retrieve"),
+            *(([("chunks", engine.section_terms, "retrieve")]) if hasattr(engine, "section_terms") else []),
             ("archive", engine.Archive, "query"),
             ("worker", engine.neural, "fetch"),
             ("sparse", engine.evidence, "find"),

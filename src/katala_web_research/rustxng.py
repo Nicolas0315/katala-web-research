@@ -23,6 +23,7 @@ from . import (
     neural,
     operations,
     pairwise,
+    section_terms,
     shortlist,
     symbols,
 )
@@ -110,7 +111,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 endpoint,
                 query,
                 "https://" + PRODUCTS[key],
-                "goals" if fused == "goals" else "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
+                fused if fused in ("goals", "recall") else "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
             )
             if endpoint and directory and archive and key
             else None
@@ -128,9 +129,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                 Path(directory),
                                 query,
                                 "https://" + PRODUCTS[key],
-                                paired=fused in ("focused", "goals"),
+                                paired=fused in ("focused", "goals", "recall"),
                             )
                             groups.append(concepts)
+                            if fused == "recall":
+                                groups.append(
+                                    section_terms.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
+                                )
                         except (OSError, sqlite3.Error):
                             warnings.append("Concept index unavailable")
                     if directory and profile(query)[0]:

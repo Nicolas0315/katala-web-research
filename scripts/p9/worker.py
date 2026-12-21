@@ -89,7 +89,12 @@ class Worker:
                 mask = (self.ids >= lo) & (self.ids < hi)
                 idx = self.ids[mask] - lo
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
-            best = scores.argsort()[::-1][:16]
+            if mode == "recall":
+                if self.goals is None:
+                    raise ValueError("Goal index missing")
+                # One list and one vote per document across both vector representations.
+                scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
+            best = scores.argsort()[::-1][: (96 if mode == "recall" else 16)]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
             if mode == "goals":
                 if self.goals is None:
@@ -97,7 +102,7 @@ class Worker:
                 sims = self.goals[lo:hi] @ v
                 more = sims.argsort()[::-1][:16]
                 rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
-            elif mode != "noce":
+            elif mode not in ("noce", "recall"):
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -105,7 +110,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode not in ("goals", "noce"):
+                if mode not in ("goals", "recall", "noce"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -147,7 +152,7 @@ def serve(worker, path):
                             for url, section in mode
                         ):
                             raise ValueError("Invalid passages")
-                    elif mode not in ("full", "noce", "noqa", "goals"):
+                    elif mode not in ("full", "noce", "noqa", "goals", "recall"):
                         raise ValueError("Invalid mode")
                     requests.append(request)
                 start = time.perf_counter()
