@@ -163,6 +163,15 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             if hit.url in term_hits:
                 hit.metadata["term_score"] = term_hits[hit.url].metadata["term_score"]
         index.rank(query, hits, matches, scores)
+        purpose_scores = {h.url: h.metadata["purpose_score"] for h in candidates if "purpose_score" in h.metadata}
+        if purpose_scores:
+            for h in hits:
+                if h.url in purpose_scores:
+                    h.metadata["purpose_score"] = purpose_scores[h.url]
+                    h.score += 2.0 * purpose_scores[h.url]
+            hits.sort(key=lambda h: -h.score)
+            for i, h in enumerate(hits, 1):
+                h.rank = i
         if defined:
             boosts = {h.url: h.metadata["definition_score"] for h in defined}
             for h in hits:
