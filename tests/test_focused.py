@@ -25,3 +25,8 @@ class FocusedTest(unittest.TestCase):
         self.assertEqual(focused.budget(12, 0.2), 5)
         self.assertEqual(focused.budget(6, 1), 0)
         self.assertEqual(focused.budget(2, 0.3), 2)
+
+    def test_mixed_pairs(self):
+        for q in ("Docker volumeを削除したい", "remove volume", "Docker ボリュームをRMしたい", "volume delete"):
+            self.assertEqual(focused.parse(q), ({"volume"}, {"remove"}))
+        self.assertEqual(focused.parse("volume2 format volume_id"), (set(), set()))

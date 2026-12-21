@@ -103,8 +103,9 @@ PAIRS = [
 
 def parse(query: str) -> tuple[set[str], set[str]]:
     result: tuple[set[str], set[str]] = (set(), set())
+    words = {ALIASES.get(w, w) for w in re.findall("[a-z0-9_]+", query.casefold())}
     for key, values, group in PAIRS:
-        if any(v in query for v in values):
+        if key in words or any(v in query for v in values):
             result[group].add(key)
     if "restart" in result[1]:
         result[1].discard("start")
