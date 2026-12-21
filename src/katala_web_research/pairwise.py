@@ -103,11 +103,12 @@ def rank(query: str, hits: list[SearchResult]) -> None:
         h.rank = i
 
 
-def fit(source: Path, target: Path, limit: int = 0) -> None:
+def fit(source: Path, target: Path, limit: int = 0, *, mine: bool = False) -> None:
     import numpy as np
 
     differences = []
     used = 0
+    mined = 0
     with source.open(encoding="utf-8") as stream:
         for i, line in enumerate(stream):
             if limit and i >= limit:
@@ -122,7 +123,28 @@ def fit(source: Path, target: Path, limit: int = 0) -> None:
             x = np.asarray(features(label["query"], hits))
             # Include hard negatives from the top and deeper distractors.
             for p in positive:
-                differences.extend(x[p] - x[negative[:8] + negative[8::8]])
+                sampled = negative[:8] + negative[8::8]
+                if mine:
+                    # Challenge the baseline with near neighbours from the same API family.
+                    # Track high scoring errors and semantic neighbours independently.
+                    parent = hits[p].url.rstrip("/").rsplit("/", 1)[0]
+
+                    def difficulty(j: int, parent: str = parent) -> float:
+                        h = hits[j]
+                        ranks = h.metadata.get("engine_ranks", {})
+                        sibling = h.url.rstrip("/").rsplit("/", 1)[0] == parent
+                        return (
+                            3 * sibling
+                            + 4 / math.sqrt(ranks.get("semantic", 1000))
+                            + 3 / math.sqrt(ranks.get("definition", 1000))
+                            + h.score / 6
+                        )
+
+                    hard = sorted(negative, key=difficulty, reverse=True)[:5]
+                    # One extra observation for mined examples already in the baseline.
+                    sampled += hard
+                    mined += len(hard)
+                differences.extend(x[p] - x[sampled])
             used += 1
     if not differences:
         raise ValueError("No usable labelled pairs")
@@ -140,7 +162,8 @@ def fit(source: Path, target: Path, limit: int = 0) -> None:
     w[0] = max(0.0, w[0])
     w[18 + PATHS.index("/ja/")] = max(0.0, w[18 + PATHS.index("/ja/")])
     target.write_text(
-        json.dumps(dict(version=1, queries=used, pairs=len(x), weights=w.round(7).tolist()), indent=2) + "\n",
+        json.dumps(dict(version=1, queries=used, pairs=len(x), mined=mined, weights=w.round(7).tolist()), indent=2)
+        + "\n",
         encoding="utf-8",
     )
 
@@ -148,4 +171,9 @@ def fit(source: Path, target: Path, limit: int = 0) -> None:
 if __name__ == "__main__":
     import sys
 
-    fit(Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 0)
+    fit(
+        Path(sys.argv[1]),
+        Path(sys.argv[2]),
+        int(sys.argv[3]) if len(sys.argv) > 3 else 0,
+        mine="--mine" in sys.argv[4:],
+    )

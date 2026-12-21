@@ -12,7 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, evidence, hybrid, operations, pairwise, symbols
+from . import cli_index, cross, definitions, evidence, hybrid, operations, pairwise, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -77,6 +77,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
     commands: list[SearchResult] = []
     sparse: list[SearchResult] = []
+    defined: list[SearchResult] = []
     candidates: list[SearchResult] = []
     with ThreadPoolExecutor(max_workers=3) as pool:
         overlap = bool(directory and archive and profile(query)[0])
@@ -102,6 +103,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                 except (sqlite3.Error, ValueError, OSError, TypeError, IndexError):
                                     warnings.append("Term index unavailable")
                                 groups.append(symbols.find(db, query))
+                                try:
+                                    defined = definitions.find(db, query, Path(directory))
+                                    if defined:
+                                        groups.append(defined)
+                                except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                                    warnings.append("Definition index unavailable")
                                 if (Path(directory) / "commands.json").is_file():
                                     try:
                                         commands = cli_index.find(db, query, Path(directory))
@@ -156,6 +163,15 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             if hit.url in term_hits:
                 hit.metadata["term_score"] = term_hits[hit.url].metadata["term_score"]
         index.rank(query, hits, matches, scores)
+        if defined:
+            boosts = {h.url: h.metadata["definition_score"] for h in defined}
+            for h in hits:
+                if h.url in boosts:
+                    h.metadata["definition_score"] = boosts[h.url]
+                    h.score += boosts[h.url]
+            hits.sort(key=lambda h: -h.score)
+            for i, h in enumerate(hits, 1):
+                h.rank = i
         if commands:
             by_url = {h.url: h for h in commands}
             for h in hits:
