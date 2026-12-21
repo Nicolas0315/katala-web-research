@@ -92,7 +92,7 @@ def rerank(
             chosen.append(hit)
             pairs.append([hit.url, " ".join(row[0].split())])
             offsets.append(lo if length else None)
-            if len(chosen) == 8:
+            if len(chosen) >= min(12, hit.metadata.get("gpu_limit", 8)):
                 break
     if not chosen:
         return

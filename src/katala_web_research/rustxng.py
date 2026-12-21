@@ -12,7 +12,19 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, definitions, evidence, hybrid, neural, operations, pairwise, shortlist, symbols
+from . import (
+    cli_index,
+    cross,
+    definitions,
+    evidence,
+    hybrid,
+    intent_rank,
+    neural,
+    operations,
+    pairwise,
+    shortlist,
+    symbols,
+)
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -83,7 +95,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    cascade = fused in ("adaptive", "always", "cpu", "noindex")
+    intent_mode = fused in ("intent", "noactions", "fixed8", "dynamic")
+    cascade = intent_mode or fused in ("adaptive", "always", "cpu", "noindex")
     concepts: list[SearchResult] = []
     if not cascade and fused not in ("1", "intro"):
         fused = None
@@ -240,6 +253,18 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if cascade and key:
             uncertain = shortlist.select(hits, concepts, "https://" + PRODUCTS[key])
             request_gpu = fused == "always" or (fused != "cpu" and uncertain)
+            if intent_mode and fused and directory:
+                try:
+                    if fused == "dynamic":
+                        size = intent_rank.route([h for h in hits if "pool_rank" in h.metadata])
+                        for hit in hits:
+                            if "pool_rank" in hit.metadata:
+                                hit.metadata.update(gpu_requested=bool(size), gpu_limit=size)
+                    else:
+                        size = intent_rank.rank(query, hits, Path(directory), fused)
+                    request_gpu = size > 0
+                except (OSError, ValueError, KeyError, TypeError):
+                    warnings.append("Intent model unavailable")
         if request_gpu and fused and endpoint and key and archive and extra:
             try:
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
