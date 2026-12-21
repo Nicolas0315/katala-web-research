@@ -16,6 +16,7 @@ from . import (
     cli_index,
     cross,
     definitions,
+    diverse,
     evidence,
     hybrid,
     intent_rank,
@@ -95,7 +96,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    intent_mode = fused in ("intent", "noactions", "fixed8", "dynamic")
+    intent_mode = fused in diverse.MODES or fused in ("intent", "noactions", "fixed8", "dynamic")
     cascade = intent_mode or fused in ("adaptive", "always", "cpu", "noindex")
     concepts: list[SearchResult] = []
     if not cascade and fused not in ("1", "intro"):
@@ -270,6 +271,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
             except (OSError, ValueError, TypeError, sqlite3.Error):
                 warnings.append("Fused GPU reranker unavailable")
+        if fused in diverse.MODES and fused != "nohead":
+            diverse.promote(hits)
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
         if model_dir and not extra:

@@ -6,6 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import diverse
 from .models import SearchResult
 from .purpose import LEX
 from .shortlist import WEIGHTS, features, terms
@@ -148,6 +149,9 @@ def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> in
         logit = sum(a * b for a, b in zip(x, COEFFICIENTS, strict=True))
         h.metadata.update(object_match=x[15], action_match=x[16], action_conflict=x[18], intent_score=logit)
         h.score = 0.50 * h.score + 2.5 * logit
+        if mode in diverse.MODES and mode != "noscope":
+            h.metadata["scope"] = diverse.scope(query, h)
+            h.score += 3.5 * h.metadata["scope"]
     pool.sort(key=lambda h: -h.score)
     hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
     size = route(pool) if mode != "fixed8" else min(8, len(pool))

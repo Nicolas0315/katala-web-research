@@ -6,6 +6,7 @@ import socket
 from contextlib import closing
 from pathlib import Path
 
+from . import diverse
 from .archive import Archive
 from .models import SearchResult
 from .sections import SectionQuery
@@ -72,8 +73,12 @@ def rerank(
     chosen = []
     pairs = []
     offsets = []
+    candidates = hits
+    if mode in diverse.MODES and mode != "contiguous":
+        pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
+        candidates = diverse.choose(pool, pool[0].metadata.get("gpu_limit", 8)) if pool else []
     with closing(Archive(archive, read_only=True)) as db:
-        for hit in hits:
+        for hit in candidates:
             if mode not in ("1", "intro") and "pool_rank" not in hit.metadata:
                 continue
             if not hit.url.startswith(prefix):
