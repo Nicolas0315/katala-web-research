@@ -3,7 +3,7 @@
 import json
 import os
 import select
-import socket
+import signal
 import sys
 import time
 from bisect import bisect_left
@@ -80,10 +80,9 @@ class Worker:
 
 
 def serve(worker, path):
-    with socket.socket(socket.AF_UNIX) as server:
-        server.bind(str(path))
-        os.chmod(path, 0o600)
-        server.listen(16)
+    from katala_web_research.local_socket import listener
+
+    with listener(path) as server:
         print("ready", os.getpid(), flush=True)
         while True:
             sockets = []
@@ -120,4 +119,7 @@ if __name__ == "__main__":
     root, ruri, cross, path = map(Path, sys.argv[1:5])
     worker = Worker(root, ruri, cross, "--base" not in sys.argv)
     worker.infer([("Gitの履歴を知りたい", "https://git-scm.com/docs/", "full")] * 4)
+    sys.path.insert(0, str(root))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     serve(worker, path)

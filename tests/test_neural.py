@@ -24,3 +24,27 @@ class NeuralTests(unittest.TestCase):
         neural.boost(hits, extra)
         self.assertEqual([h.url for h in hits], ["b", "a"])
         self.assertEqual(hits[0].metadata["gpu_logit"], 3)
+
+    @unittest.skipUnless(__import__("os").name == "posix", "Unix sockets")
+    def test_restart(self):
+        import socket
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from katala_web_research.local_socket import listener
+
+        with TemporaryDirectory(dir="/tmp") as directory:
+            path = Path(directory) / "model"
+            with socket.socket(socket.AF_UNIX) as old:
+                old.bind(str(path))
+            with listener(path):
+                with self.assertRaises(FileExistsError), listener(path):
+                    self.fail("replaced active listener")
+                self.assertTrue(path.is_socket())
+            self.assertFalse(path.exists())
+            with listener(path):
+                path.unlink()
+                path.write_text("keep")
+            with self.assertRaises(FileExistsError), listener(path):
+                self.fail("replaced file")
+            self.assertEqual(path.read_text(), "keep")
