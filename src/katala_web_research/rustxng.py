@@ -12,7 +12,7 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import cli_index, cross, definitions, evidence, hybrid, operations, pairwise, symbols
+from . import cli_index, cross, definitions, evidence, hybrid, neural, operations, pairwise, symbols
 from .archive import Archive
 from .fusion import reciprocal_rank_fusion
 from .japanese import PRODUCTS, expand, headings, profile
@@ -79,7 +79,15 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     sparse: list[SearchResult] = []
     defined: list[SearchResult] = []
     candidates: list[SearchResult] = []
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    extra: list[SearchResult] = []
+    endpoint = os.getenv("KWR_GPU_SOCKET")
+    key = profile(query)[0]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        gpu = (
+            pool.submit(neural.fetch, endpoint, query, "https://" + PRODUCTS[key], os.getenv("KWR_GPU_MODE", "full"))
+            if endpoint and directory and archive and key
+            else None
+        )
         overlap = bool(directory and archive and profile(query)[0])
         pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
         if archive:
@@ -132,6 +140,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 groups.extend(fetch(port, v) for v in variants)
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("Local RustXNG unavailable")
+        if gpu is not None and archive:
+            try:
+                extra = neural.resolve(archive, gpu.result())
+                groups.append(extra)
+            except (OSError, ValueError, TypeError, sqlite3.Error):
+                warnings.append("Shared GPU unavailable")
     hits = fuse(groups, matches)
 
     # Only an operator-configured, separate endpoint may forward the original query.
@@ -199,9 +213,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             pairwise.rank(query, hits)
         except (ValueError, TypeError, OSError, KeyError):
             warnings.append("Pairwise model unavailable")
+        if extra:
+            neural.boost(hits, extra)
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
-        if model_dir:
+        if model_dir and not extra:
             try:
                 cross.rerank(query, hits, Path(model_dir))
             except Exception:

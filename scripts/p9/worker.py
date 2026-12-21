@@ -1,0 +1,125 @@
+"""One local Metal inference worker for multiple MCP clients."""
+
+import json
+import os
+import select
+import signal
+import sys
+import time
+from bisect import bisect_left
+from pathlib import Path
+
+import numpy as np
+import torch
+from embed import encode
+from safetensors.torch import load_file
+from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
+
+
+class Worker:
+    def __init__(self, root, ruri, cross, tuned=True):
+        self.tokenizer = AutoTokenizer.from_pretrained(ruri, local_files_only=True)
+        self.encoder = (
+            AutoModel.from_pretrained(ruri, local_files_only=True, attn_implementation="eager").eval().half().to("mps")
+        )
+        self.ct = AutoTokenizer.from_pretrained(cross, local_files_only=True)
+        self.model = AutoModelForSequenceClassification.from_pretrained(
+            cross, local_files_only=True, attn_implementation="eager"
+        )
+        if tuned:
+            delta = load_file(root / "neural/tuned.safetensors")
+            expected = {
+                n
+                for n, _ in self.model.named_parameters()
+                if n.startswith(("roberta.encoder.layer.10.", "roberta.encoder.layer.11.", "classifier."))
+            }
+            if set(delta) != expected:
+                raise ValueError("Unexpected fine-tuned layers")
+            self.model.load_state_dict(delta, strict=False)
+        self.model.eval().half().to("mps")
+        self.desc = {u: d for u, d, *_ in json.loads((root / "e5/purpose.json").read_text())}
+        with np.load(root / "neural/docs.npz", allow_pickle=False) as data:
+            self.urls = data["urls"].tolist()
+            self.docs = data["vectors"]
+        if self.urls != sorted(self.desc):
+            raise ValueError("Archive mismatch")
+        with np.load(root / "neural/examples.npz", allow_pickle=False) as data:
+            self.ids = np.searchsorted(self.urls, data["urls"])
+            if not np.array_equal(np.asarray(self.urls)[self.ids], data["urls"]):
+                raise ValueError("Example mismatch")
+            self.examples = data["vectors"]
+
+    @torch.inference_mode()
+    def infer(self, requests):
+        qv = encode(self.encoder, self.tokenizer, ["検索クエリ: " + x[0] for x in requests])
+        pairs = []
+        results = []
+        for (query, prefix, mode), v in zip(requests, qv, strict=True):
+            lo = bisect_left(self.urls, prefix)
+            hi = bisect_left(self.urls, prefix[:-1] + "0")
+            scores = self.docs[lo:hi] @ v
+            if mode != "noqa":
+                mask = (self.ids >= lo) & (self.ids < hi)
+                idx = self.ids[mask] - lo
+                scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
+            best = scores.argsort()[::-1][:16]
+            rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
+            if mode != "noce":
+                pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
+            results.append(rows)
+        if pairs:
+            args = self.ct(pairs, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to("mps")
+            values = self.model(**args).logits.float().flatten().tolist()
+            offset = 0
+            for (_, _, mode), rows in zip(requests, results, strict=True):
+                if mode != "noce":
+                    for row in rows[:6]:
+                        row[2] = values[offset]
+                        offset += 1
+        return results
+
+
+def serve(worker, path):
+    from katala_web_research.local_socket import listener
+
+    with listener(path) as server:
+        print("ready", os.getpid(), flush=True)
+        while True:
+            sockets = []
+            requests = []
+            try:
+                for i in range(4):
+                    if i and not select.select([server], [], [], 0.001)[0]:
+                        break
+                    conn, _ = server.accept()
+                    sockets.append(conn)
+                    conn.settimeout(1)
+                    with conn.makefile("rb") as reader:
+                        request = json.loads(reader.readline(4096))
+                    if (
+                        len(request) != 3
+                        or not all(isinstance(v, str) for v in request)
+                        or not request[1].endswith("/")
+                    ):
+                        raise ValueError("bad input")
+                    requests.append(request)
+                start = time.perf_counter()
+                answers = worker.infer(requests)
+                print(len(answers), round((time.perf_counter() - start) * 1000, 2), flush=True)
+                for conn, answer in zip(sockets, answers, strict=True):
+                    conn.sendall(json.dumps(answer, allow_nan=False).encode() + b"\n")
+            except Exception as exc:
+                print(type(exc).__name__, str(exc)[:120], file=sys.stderr, flush=True)
+            finally:
+                for conn in sockets:
+                    conn.close()
+
+
+if __name__ == "__main__":
+    root, ruri, cross, path = map(Path, sys.argv[1:5])
+    worker = Worker(root, ruri, cross, "--base" not in sys.argv)
+    worker.infer([("Gitの履歴を知りたい", "https://git-scm.com/docs/", "full")] * 4)
+    sys.path.insert(0, str(root))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    serve(worker, path)
