@@ -26,23 +26,31 @@ if __name__ == "__main__":
         model.roberta.encoder.layer[-2:].requires_grad_(True)
     model.classifier.requires_grad_(True)
     model.to("mps").train()
-    desc = {u.rstrip("/"): s for u, s, *_ in json.loads((root / "e5/purpose.json").read_text())}
-    samples = []
-    with source.open() as file:
-        for line in file:
-            x, hits = json.loads(line)
-            gold = {u.split("#")[0].rstrip("/") for u in x["gold"]}
-            good = [desc[u] for u in sorted(gold) if u in desc]
-            bad = [desc[u] for h in hits if (u := h["url"].rstrip("/")) not in gold and u in desc]
-            if good and bad:
-                samples.append((x["query"], good[0], bad[0]))
+    aligned = "--passages" in sys.argv
+    if aligned:
+        samples = [json.loads(line) for line in source.read_text().splitlines()]
+        if not samples or any(len(pair) != 3 or not all(isinstance(t, str) for t in pair) for pair in samples):
+            raise ValueError("Expected question, positive and negative passages")
+    else:
+        desc = {u.rstrip("/"): s for u, s, *_ in json.loads((root / "e5/purpose.json").read_text())}
+        samples = []
+        with source.open() as file:
+            for line in file:
+                x, hits = json.loads(line)
+                gold = {u.split("#")[0].rstrip("/") for u in x["gold"]}
+                good = [desc[u] for u in sorted(gold) if u in desc]
+                bad = [desc[u] for h in hits if (u := h["url"].rstrip("/")) not in gold and u in desc]
+                if good and bad:
+                    samples.append((x["query"], good[0], bad[0]))
     random.shuffle(samples)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=1e-5)
     losses = []
     for i in range(0, len(samples), 16):
         batch = [(q, s) for q, a, b in samples[i : i + 16] for s in (a, b)]
-        inputs = tokenizer(batch, padding="max_length", max_length=96, truncation=True, return_tensors="pt").to("mps")
+        inputs = tokenizer(
+            batch, padding="max_length", max_length=64 if aligned else 96, truncation=True, return_tensors="pt"
+        ).to("mps")
         opt.zero_grad()
         logits = model(**inputs).logits.reshape(-1, 2)
         loss = torch.nn.functional.softplus(logits[:, 1] - logits[:, 0]).mean()

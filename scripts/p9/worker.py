@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from embed import encode
+from passages import passage
 from safetensors.torch import load_file
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
@@ -61,8 +62,7 @@ class Worker:
                 rows = []
                 for url, section in mode:
                     desc = self.desc[url]
-                    passage = desc[:56] + " " + section if section else desc
-                    pairs.append((query, passage))
+                    pairs.append((query, passage(desc, section)))
                     rows.append([url, 0, None])
                 results.append(rows)
                 continue

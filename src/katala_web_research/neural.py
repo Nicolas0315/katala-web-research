@@ -74,6 +74,8 @@ def rerank(
     offsets = []
     with closing(Archive(archive, read_only=True)) as db:
         for hit in hits:
+            if mode not in ("1", "intro") and "pool_rank" not in hit.metadata:
+                continue
             if not hit.url.startswith(prefix):
                 continue
             lo, length = 0, 0
@@ -100,6 +102,6 @@ def rerank(
     for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
         hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
         hit.score += 12 / (1 + math.exp(-min(30, max(-30, row[2]))))
-    hits.sort(key=lambda h: -h.score)
+    hits.sort(key=lambda h: ("pool_rank" not in h.metadata, -h.score))
     for rank, hit in enumerate(hits, 1):
         hit.rank = rank
