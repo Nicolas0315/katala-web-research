@@ -19,9 +19,15 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
         client.connect(endpoint)
         client.sendall(json.dumps([query, prefix, mode], ensure_ascii=False).encode() + b"\n")
         with client.makefile("rb") as reader:
-            rows = json.loads(reader.readline(131072 if mode == "tasks19" else 65536))
+            rows = json.loads(reader.readline(131072 if mode in ("tasks19", "meaning20") else 65536))
     if not isinstance(rows, list) or len(rows) > (
-        192 if mode == "tasks19" else 96 if mode in ("recall", "hybrid18") else 32 if mode == "goals" else 16
+        192
+        if mode in ("tasks19", "meaning20")
+        else 96
+        if mode in ("recall", "hybrid18")
+        else 32
+        if mode == "goals"
+        else 16
     ):
         raise ValueError("Invalid local response")
     for url, score, logit in rows:
@@ -77,7 +83,7 @@ def rerank(
     pairs = []
     offsets = []
     candidates = hits
-    if mode == "tasks19":
+    if mode in ("tasks19", "meaning20"):
         pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
         candidates = diverse.contenders(pool, pool[0].metadata.get("gpu_limit", 6)) if pool else []
     elif mode in diverse.MODES and mode not in (
@@ -131,12 +137,49 @@ def rerank(
     if [row[0] for row in rows] != [h.url for h in chosen] or any(r[2] is None for r in rows):
         raise ValueError("Incomplete fused response")
     for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
-        if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19"):
+        if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19", "meaning20"):
             hit.metadata["rerank_rpc_ms"] = round(elapsed, 3)
         hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
-        hit.score += (6 if mode in ("preference", "hybrid18", "tasks19") else 12) / (
+        hit.score += (6 if mode in ("preference", "hybrid18", "tasks19", "meaning20") else 12) / (
             1 + math.exp(-min(30, max(-30, row[2])))
         )
     hits.sort(key=lambda h: ("pool_rank" not in h.metadata, -h.score))
     for rank, hit in enumerate(hits, 1):
         hit.rank = rank
+
+
+def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[SearchResult]]:
+    """Materialize both rankings from a single read of each distinct URL."""
+    if not rows:
+        return [], []
+    if len(rows) % 2 or len(rows) > 192:
+        raise ValueError("Invalid dual ranking")
+    urls = list(dict.fromkeys(row[0] for row in rows))
+    placeholders = ",".join("?" for _ in urls)
+    with closing(Archive(archive, read_only=True)) as db:
+        pages = {
+            u: (t, s)
+            for u, t, s in db.conn.execute(
+                "SELECT url,title,substr(content,1,480) FROM pages WHERE url IN (" + placeholders + ")", urls
+            )
+        }
+
+    def resolve_group(group: list, source: str, key: str) -> list[SearchResult]:
+        hits: list[SearchResult] = []
+        for u, score, logit in group:
+            if u in pages:
+                t, s = pages[u]
+                hits.append(
+                    SearchResult(
+                        url=u,
+                        title=t,
+                        snippet=s,
+                        source=source,
+                        rank=len(hits) + 1,
+                        metadata={key: score, "gpu_logit": logit} if source == "ruri" else {key: score},
+                    )
+                )
+        return hits
+
+    mid = len(rows) // 2
+    return resolve_group(rows[:mid], "ruri", "ruri"), resolve_group(rows[mid:], "tasks", "goal_similarity")
