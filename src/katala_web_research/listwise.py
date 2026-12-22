@@ -129,8 +129,9 @@ def combine(
     precise: bool = False,
     delta25: bool = False,
     focus26: bool = False,
+    rescue27: bool = False,
 ) -> int:
-    from . import api_intent, focus, intent_rank, purpose_rank, rank_delta, routing, shortlist
+    from . import api_intent, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
 
     facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
@@ -159,6 +160,8 @@ def combine(
     pool = focus.reserve(ordered) if focus26 else routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
+    if rescue27:
+        pool = rescue.select(scoped, pool, path)
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
     for h in pool:
@@ -170,6 +173,8 @@ def combine(
             m["route_target"] = "target" in m["engine_ranks"]
             if m["route_target"]:
                 delta += routing.target_bonus(h.url)
+        if rescue27:
+            m["rescue27"] = True
         if focus26:
             m["focus26"] = True
             delta += m.get("focus_bonus", 0)
