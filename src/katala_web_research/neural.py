@@ -8,7 +8,7 @@ from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 
-from . import diverse
+from . import dispatch, diverse
 from .archive import Archive
 from .models import SearchResult
 from .sections import SectionQuery
@@ -92,7 +92,8 @@ def rerank(
     candidates = hits
     if mode in ("tasks19", "meaning20", "list21"):
         pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
-        candidates = diverse.contenders(pool, pool[0].metadata.get("gpu_limit", 6)) if pool else []
+        choose = dispatch.contenders if pool and pool[0].metadata.get("dispatch28") else diverse.contenders
+        candidates = choose(pool, pool[0].metadata.get("gpu_limit", 6)) if pool else []
     elif mode in diverse.MODES and mode not in (
         "contiguous",
         "focused",

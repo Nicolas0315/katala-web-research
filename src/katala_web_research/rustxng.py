@@ -18,6 +18,7 @@ from . import (
     contrast,
     cross,
     definitions,
+    dispatch,
     diverse,
     evidence,
     focus,
@@ -109,11 +110,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
+    dispatch28 = fused == "dispatch28"
+    operation_hits: list[SearchResult] = []
     rescue27 = fused == "rescue27"
     focus26 = rescue27 or fused == "focus26"
     prepared = focus26 or fused == "cached25"
     focused_hits: list[SearchResult] = []
-    delta25 = prepared or fused == "delta25"
+    delta25 = dispatch28 or prepared or fused == "delta25"
     precise = delta25 or fused == "purpose24"
     routed = precise or fused == "route23"
     hybrid22 = routed or fused == "hybrid22"
@@ -174,6 +177,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 with closing(Archive(archive, read_only=True)) as db:
                     if routed:
                         groups.append(routing.direct(db, key, query, lookup or target))
+                        if dispatch28:
+                            operation_hits = dispatch.expand(db, key, query)
+                            groups.append(operation_hits)
                         if focus26:
                             focused_hits = (operation_match.retrieve if rescue27 else focus.retrieve)(db, key, query)
                             groups.append(focused_hits)
@@ -310,6 +316,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("External lookup unavailable")
     if target:
         hits[:] = [h for h in hits if not routing.incompatible(h.url, target)]
+    if operation_hits:
+        bonuses = {h.url: h.metadata["operation_bonus"] for h in operation_hits}
+        for h in hits:
+            if h.url in bonuses:
+                h.metadata["operation_bonus"] = bonuses[h.url]
     if focused_hits:
         by_url = {h.url: h.metadata["focus_bonus"] for h in focused_hits}
         for hit in hits:
@@ -397,6 +408,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         delta25=delta25,
                         focus26=focus26,
                         rescue27=rescue27,
+                        dispatch28=dispatch28,
                     )
                     if hybrid22
                     else listwise.rank(

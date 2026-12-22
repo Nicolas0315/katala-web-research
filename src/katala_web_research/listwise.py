@@ -130,6 +130,7 @@ def combine(
     delta25: bool = False,
     focus26: bool = False,
     rescue27: bool = False,
+    dispatch28: bool = False,
 ) -> int:
     from . import api_intent, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
 
@@ -150,6 +151,9 @@ def combine(
             bonus = api_intent.bonus(text, h.url)
             h.metadata["family_bonus"] = bonus
             h.metadata["selection_score"] += bonus * 0.45
+    if dispatch28:
+        for h in scoped:
+            h.metadata["selection_score"] += 0.6 * h.metadata.get("operation_bonus", 0)
     ordered = sorted(scoped, key=lambda h: -h.metadata["selection_score"])
     if precise:
         extra = sorted(
@@ -160,7 +164,7 @@ def combine(
     pool = focus.reserve(ordered) if focus26 else routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
-    if rescue27:
+    if rescue27 or (dispatch28 and prefix == "https://developer.mozilla.org/"):
         pool = rescue.select(scoped, pool, path)
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
@@ -181,10 +185,13 @@ def combine(
         if enabled:
             m["learned_delta"] = max(-3.0, min(3.0, dot(rank_delta.features(m), weights)))
             delta += m["learned_delta"] + m.get("family_bonus", 0)
+        if dispatch28:
+            m["dispatch28"] = True
+            delta += m.get("operation_bonus", 0)
         m["joint_adjustment"] = delta
         h.score += delta
     pool.sort(key=lambda h: -h.score)
-    size = min(5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 0.85 else 0
+    size = min(10 if dispatch28 else 5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 0.85 else 0
     hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
     for i, h in enumerate(hits, 1):
         h.rank = i
