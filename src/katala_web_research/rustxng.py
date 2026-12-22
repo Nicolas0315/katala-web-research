@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 
 from . import (
     cli_index,
+    contrast,
     cross,
     definitions,
     diverse,
@@ -111,7 +112,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 endpoint,
                 query,
                 "https://" + PRODUCTS[key],
-                fused if fused in ("goals", "recall") else "noce" if fused else os.getenv("KWR_GPU_MODE", "full"),
+                "recall"
+                if fused == "preference"
+                else fused
+                if fused in ("goals", "recall")
+                else "noce"
+                if fused
+                else os.getenv("KWR_GPU_MODE", "full"),
             )
             if endpoint and directory and archive and key
             else None
@@ -129,10 +136,18 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                 Path(directory),
                                 query,
                                 "https://" + PRODUCTS[key],
-                                paired=fused in ("focused", "goals", "recall"),
+                                paired=fused in ("focused", "goals", "recall", "preference"),
                             )
                             groups.append(concepts)
-                            if fused == "recall":
+                            if fused == "preference" and key in ("numpy", "rust"):
+                                groups.append(
+                                    contrast.domain(
+                                        query,
+                                        "https://" + PRODUCTS[key],
+                                        str((Path(directory) / "chunks.sqlite").resolve()),
+                                    )
+                                )
+                            if fused in ("recall", "preference"):
                                 groups.append(
                                     section_terms.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
                                 )
@@ -293,7 +308,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
             except (OSError, ValueError, TypeError, sqlite3.Error):
                 warnings.append("Fused GPU reranker unavailable")
-        if fused in diverse.MODES and fused != "nohead":
+        if fused in diverse.MODES and fused not in ("nohead", "preference"):
             diverse.promote(hits)
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
