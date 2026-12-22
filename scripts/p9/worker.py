@@ -96,11 +96,22 @@ class Worker:
                 ):
                     raise ValueError("Task index mismatch")
 
+        self.meaning = None
+        if (root / "neural/meaning.npz").exists():
+            with np.load(root / "neural/meaning.npz", allow_pickle=False) as data:
+                self.meaning = data["vectors"]
+                if (
+                    data["urls"].tolist() != self.urls
+                    or self.meaning.shape != self.docs.shape
+                    or not np.isfinite(self.meaning).all()
+                ):
+                    raise ValueError("Generated task index mismatch")
+
     @torch.inference_mode()
     def infer(self, requests):
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
         qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
-        queries = ["query: " + q for q, _, mode in requests if mode in ("hybrid18", "tasks19")]
+        queries = ["query: " + q for q, _, mode in requests if mode in ("hybrid18", "tasks19", "meaning20")]
         if queries and self.spec_model is None:
             raise ValueError("Missing specification encoder")
         spec_vectors = iter(encode(self.spec_model, self.spec_tokenizer, queries)) if queries else iter(())
@@ -123,19 +134,20 @@ class Worker:
                 mask = (self.ids >= lo) & (self.ids < hi)
                 idx = self.ids[mask] - lo
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
-            if mode in ("recall", "hybrid18", "tasks19"):
+            if mode in ("recall", "hybrid18", "tasks19", "meaning20"):
                 if self.goals is None:
                     raise ValueError("Goal index missing")
                 # One list and one vote per document across both vector representations.
                 scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
-            if mode in ("hybrid18", "tasks19"):
+            if mode in ("hybrid18", "tasks19", "meaning20"):
                 scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ next(spec_vectors))
-            best = scores.argsort()[::-1][: (96 if mode in ("recall", "hybrid18", "tasks19") else 16)]
+            best = scores.argsort()[::-1][: (96 if mode in ("recall", "hybrid18", "tasks19", "meaning20") else 16)]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
-            if mode == "tasks19":
-                if self.tasks is None:
+            if mode in ("tasks19", "meaning20"):
+                matrix = self.meaning if mode == "meaning20" else self.tasks
+                if matrix is None:
                     raise ValueError("Missing task index")
-                tasks = self.tasks[lo:hi] @ v
+                tasks = matrix[lo:hi] @ v
                 rows.extend([self.urls[lo + i], float(tasks[i]), None] for i in tasks.argsort()[::-1][: len(rows)])
             elif mode == "goals":
                 if self.goals is None:
@@ -143,7 +155,7 @@ class Worker:
                 sims = self.goals[lo:hi] @ v
                 more = sims.argsort()[::-1][:16]
                 rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
-            elif mode not in ("noce", "recall", "hybrid18", "tasks19"):
+            elif mode not in ("noce", "recall", "hybrid18", "tasks19", "meaning20"):
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -154,7 +166,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode not in ("goals", "recall", "noce", "hybrid18", "tasks19"):
+                if mode not in ("goals", "recall", "noce", "hybrid18", "tasks19", "meaning20"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -202,7 +214,7 @@ def serve(worker, path):
                             for url, section in mode
                         ):
                             raise ValueError("Invalid passages")
-                    elif mode not in ("full", "noce", "noqa", "goals", "recall", "hybrid18", "tasks19"):
+                    elif mode not in ("full", "noce", "noqa", "goals", "recall", "hybrid18", "tasks19", "meaning20"):
                         raise ValueError("Invalid mode")
                     if not requests:
                         deadline = time.perf_counter() + (0.00015 if isinstance(mode, list) else 0.00055)

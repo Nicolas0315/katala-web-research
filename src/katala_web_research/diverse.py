@@ -8,6 +8,7 @@ from urllib.parse import unquote
 from .models import SearchResult
 
 MODES = {
+    "meaning20",
     "tasks19",
     "hybrid18",
     "preference",
