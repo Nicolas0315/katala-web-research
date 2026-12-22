@@ -4,6 +4,7 @@ import json
 import math
 import socket
 import time
+from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 
@@ -19,10 +20,10 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
         client.connect(endpoint)
         client.sendall(json.dumps([query, prefix, mode], ensure_ascii=False).encode() + b"\n")
         with client.makefile("rb") as reader:
-            rows = json.loads(reader.readline(131072 if mode in ("tasks19", "meaning20") else 65536))
+            rows = json.loads(reader.readline(131072 if mode in ("tasks19", "meaning20", "list21") else 65536))
     if not isinstance(rows, list) or len(rows) > (
         192
-        if mode in ("tasks19", "meaning20")
+        if mode in ("tasks19", "meaning20", "list21")
         else 96
         if mode in ("recall", "hybrid18")
         else 32
@@ -83,7 +84,7 @@ def rerank(
     pairs = []
     offsets = []
     candidates = hits
-    if mode in ("tasks19", "meaning20"):
+    if mode in ("tasks19", "meaning20", "list21"):
         pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
         candidates = diverse.contenders(pool, pool[0].metadata.get("gpu_limit", 6)) if pool else []
     elif mode in diverse.MODES and mode not in (
@@ -137,10 +138,10 @@ def rerank(
     if [row[0] for row in rows] != [h.url for h in chosen] or any(r[2] is None for r in rows):
         raise ValueError("Incomplete fused response")
     for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
-        if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19", "meaning20"):
+        if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19", "meaning20", "list21"):
             hit.metadata["rerank_rpc_ms"] = round(elapsed, 3)
         hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
-        hit.score += (6 if mode in ("preference", "hybrid18", "tasks19", "meaning20") else 12) / (
+        hit.score += (6 if mode in ("preference", "hybrid18", "tasks19", "meaning20", "list21") else 12) / (
             1 + math.exp(-min(30, max(-30, row[2])))
         )
     hits.sort(key=lambda h: ("pool_rank" not in h.metadata, -h.score))
@@ -183,3 +184,7 @@ def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[Se
 
     mid = len(rows) // 2
     return resolve_group(rows[:mid], "ruri", "ruri"), resolve_group(rows[mid:], "tasks", "goal_similarity")
+
+
+def resolve_pending(archive: Path, pending: Future[list]) -> tuple[list[SearchResult], list[SearchResult]]:
+    return resolve_pair(archive, pending.result())
