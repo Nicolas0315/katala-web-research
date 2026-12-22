@@ -85,11 +85,22 @@ class Worker:
                 ):
                     raise ValueError("Specification index mismatch")
 
+        self.tasks = None
+        if (root / "neural/tasks.npz").exists():
+            with np.load(root / "neural/tasks.npz", allow_pickle=False) as data:
+                self.tasks = data["vectors"]
+                if (
+                    data["urls"].tolist() != self.urls
+                    or self.tasks.shape != self.docs.shape
+                    or not np.isfinite(self.tasks).all()
+                ):
+                    raise ValueError("Task index mismatch")
+
     @torch.inference_mode()
     def infer(self, requests):
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
         qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
-        queries = ["query: " + q for q, _, mode in requests if mode == "hybrid18"]
+        queries = ["query: " + q for q, _, mode in requests if mode in ("hybrid18", "tasks19")]
         if queries and self.spec_model is None:
             raise ValueError("Missing specification encoder")
         spec_vectors = iter(encode(self.spec_model, self.spec_tokenizer, queries)) if queries else iter(())
@@ -112,22 +123,27 @@ class Worker:
                 mask = (self.ids >= lo) & (self.ids < hi)
                 idx = self.ids[mask] - lo
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
-            if mode in ("recall", "hybrid18"):
+            if mode in ("recall", "hybrid18", "tasks19"):
                 if self.goals is None:
                     raise ValueError("Goal index missing")
                 # One list and one vote per document across both vector representations.
                 scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
-            if mode == "hybrid18":
+            if mode in ("hybrid18", "tasks19"):
                 scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ next(spec_vectors))
-            best = scores.argsort()[::-1][: (96 if mode in ("recall", "hybrid18") else 16)]
+            best = scores.argsort()[::-1][: (96 if mode in ("recall", "hybrid18", "tasks19") else 16)]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
-            if mode == "goals":
+            if mode == "tasks19":
+                if self.tasks is None:
+                    raise ValueError("Missing task index")
+                tasks = self.tasks[lo:hi] @ v
+                rows.extend([self.urls[lo + i], float(tasks[i]), None] for i in tasks.argsort()[::-1][: len(rows)])
+            elif mode == "goals":
                 if self.goals is None:
                     raise ValueError("Goal index missing")
                 sims = self.goals[lo:hi] @ v
                 more = sims.argsort()[::-1][:16]
                 rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
-            elif mode not in ("noce", "recall", "hybrid18"):
+            elif mode not in ("noce", "recall", "hybrid18", "tasks19"):
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -138,7 +154,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode not in ("goals", "recall", "noce", "hybrid18"):
+                if mode not in ("goals", "recall", "noce", "hybrid18", "tasks19"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -151,12 +167,16 @@ def serve(worker, path):
     with listener(path) as server:
         print("ready", os.getpid(), flush=True)
         while True:
+            deadline = 0.0
             sockets = []
             requests = []
             try:
                 for i in range(4):
                     # Allow a shared window for short second-stage GPU batches.
                     wait = 0.00035 if requests and isinstance(requests[0][2], list) else 0.001
+                    if worker.tasks is not None and requests:
+                        # Do not restart the coalescing window for each arrival.
+                        wait = max(0.0, deadline - time.perf_counter())
                     if i and not select.select([server], [], [], wait)[0]:
                         break
                     conn, _ = server.accept()
@@ -182,8 +202,10 @@ def serve(worker, path):
                             for url, section in mode
                         ):
                             raise ValueError("Invalid passages")
-                    elif mode not in ("full", "noce", "noqa", "goals", "recall", "hybrid18"):
+                    elif mode not in ("full", "noce", "noqa", "goals", "recall", "hybrid18", "tasks19"):
                         raise ValueError("Invalid mode")
+                    if not requests:
+                        deadline = time.perf_counter() + (0.00015 if isinstance(mode, list) else 0.00055)
                     requests.append(request)
                 start = time.perf_counter()
                 answers = worker.infer(requests)

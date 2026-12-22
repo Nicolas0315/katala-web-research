@@ -141,7 +141,7 @@ def route(hits: list[SearchResult]) -> int:
 def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> int:
     docs = descriptions(directory)
     intent = split(expand(query))
-    pair = focused.parse(query) if mode in ("focused", "goals", "recall", "preference", "hybrid18") else None
+    pair = focused.parse(query) if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19") else None
     pool = [h for h in hits if "pool_rank" in h.metadata]
     for h in pool:
         x = vector(intent, h, docs.get(h.url, ""))
@@ -156,7 +156,7 @@ def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> in
         elif mode in diverse.MODES and mode != "noscope":
             h.metadata["scope"] = diverse.scope(query, h)
             h.score += 3.5 * h.metadata["scope"]
-        if mode in ("recall", "preference", "hybrid18"):
+        if mode in ("recall", "preference", "hybrid18", "tasks19"):
             ranks = h.metadata["engine_ranks"]
             pos = ranks.get("chunks")
             if pos:
@@ -173,8 +173,17 @@ def rank(query: str, hits: list[SearchResult], directory: Path, mode: str) -> in
     size = route(pool) if mode != "fixed8" else min(8, len(pool))
     if pair is not None and len(pool) > 1:
         size = focused.budget(size, pool[0].score - pool[1].score)
-    if mode in ("preference", "hybrid18"):
-        size = contrast.apply(query, pool, docs, specialized=mode == "hybrid18")
+    if mode in ("preference", "hybrid18", "tasks19"):
+        size = contrast.apply(query, pool, docs, specialized=mode in ("hybrid18", "tasks19"))
+        if mode == "tasks19":
+            for h in pool:
+                ranks = h.metadata["engine_ranks"]
+                position = ranks.get("tasks")
+                if position:
+                    h.score += (4.0 if "ruri" not in ranks else 2.0) / position**0.5
+                h.metadata["task_rank"] = position
+            pool.sort(key=lambda h: -h.score)
+            size = min(6, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 1.5 else 0
         hits[: len(pool)] = pool
     for i, h in enumerate(hits, 1):
         h.rank = i

@@ -19,9 +19,9 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
         client.connect(endpoint)
         client.sendall(json.dumps([query, prefix, mode], ensure_ascii=False).encode() + b"\n")
         with client.makefile("rb") as reader:
-            rows = json.loads(reader.readline(65536))
+            rows = json.loads(reader.readline(131072 if mode == "tasks19" else 65536))
     if not isinstance(rows, list) or len(rows) > (
-        96 if mode in ("recall", "hybrid18") else 32 if mode == "goals" else 16
+        192 if mode == "tasks19" else 96 if mode in ("recall", "hybrid18") else 32 if mode == "goals" else 16
     ):
         raise ValueError("Invalid local response")
     for url, score, logit in rows:
@@ -77,7 +77,18 @@ def rerank(
     pairs = []
     offsets = []
     candidates = hits
-    if mode in diverse.MODES and mode not in ("contiguous", "focused", "goals", "recall", "preference", "hybrid18"):
+    if mode == "tasks19":
+        pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
+        candidates = diverse.contenders(pool, pool[0].metadata.get("gpu_limit", 6)) if pool else []
+    elif mode in diverse.MODES and mode not in (
+        "contiguous",
+        "focused",
+        "goals",
+        "recall",
+        "preference",
+        "hybrid18",
+        "tasks19",
+    ):
         pool = [h for h in hits if "cpu_rank" in h.metadata and h.url.startswith(prefix)]
         candidates = diverse.choose(pool, pool[0].metadata.get("gpu_limit", 8)) if pool else []
     with closing(Archive(archive, read_only=True)) as db:
@@ -120,10 +131,12 @@ def rerank(
     if [row[0] for row in rows] != [h.url for h in chosen] or any(r[2] is None for r in rows):
         raise ValueError("Incomplete fused response")
     for i, (hit, row, start) in enumerate(zip(chosen, rows, offsets, strict=True), 1):
-        if mode in ("focused", "goals", "recall", "preference", "hybrid18"):
+        if mode in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19"):
             hit.metadata["rerank_rpc_ms"] = round(elapsed, 3)
         hit.metadata.update(gpu_logit=row[2], gpu_input_rank=i, gpu_section_start=start)
-        hit.score += (6 if mode in ("preference", "hybrid18") else 12) / (1 + math.exp(-min(30, max(-30, row[2]))))
+        hit.score += (6 if mode in ("preference", "hybrid18", "tasks19") else 12) / (
+            1 + math.exp(-min(30, max(-30, row[2])))
+        )
     hits.sort(key=lambda h: ("pool_rank" not in h.metadata, -h.score))
     for rank, hit in enumerate(hits, 1):
         hit.rank = rank

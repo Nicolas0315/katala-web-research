@@ -438,7 +438,35 @@ def parts(text: str) -> frozenset[str]:
     return frozenset(words) | {w[:-1] for w in words if len(w) > 3 and w.endswith("s")}
 
 
-def headings(db: Archive, query: str) -> list[SearchResult]:
+@lru_cache(maxsize=16)
+def _postings(prefix: str, rows: tuple[tuple[str, str], ...]) -> dict[str, list[int]]:
+    """Use the actual ordered rows as the generation key, including uncommitted edits."""
+    result: dict[str, list[int]] = {}
+    for i, (url, title) in enumerate(rows):
+        path = unquote(url[len(prefix) :]).lower().rstrip("/").removesuffix(".html")
+        keys = set(parts(path) | parts(title))
+        keys.update(title[j : j + 2] for j in range(len(title) - 1) if not title[j].isascii())
+        lower = title.lower()
+        keys.update(lower[j : j + 4] for j in range(len(lower) - 3))
+        for k in keys:
+            result.setdefault(k, []).append(i)
+    return result
+
+
+def _subset(
+    prefix: str, rows: tuple[tuple[str, str], ...], grams: set[str], features: list[tuple[str, frozenset[str], float]]
+) -> list[tuple[str, str]]:
+    # Every nonzero heading score has a matching token, Japanese bigram or title substring.
+    index = _postings(prefix, rows)
+    keys = grams.copy()
+    for word, tokens, _ in features:
+        keys.update(tokens)
+        if len(word) >= 4:
+            keys.add(word[:4])
+    return [rows[i] for i in sorted({i for k in keys for i in index.get(k, [])})]
+
+
+def headings(db: Archive, query: str, *, indexed: bool = False) -> list[SearchResult]:
     key, words, inferred = profile(query)
     if not key:
         return []
@@ -459,7 +487,9 @@ def headings(db: Archive, query: str) -> list[SearchResult]:
     features = [(w, parts(w), score) for w, score in weights.items() if parts(w)]
     grams = {s[i : i + 2] for s in re.findall(r"[ァ-ヶ一-龥ー]{2,}", query) for i in range(len(s) - 1)}
     candidates = []
-    for url, title in db.conn.execute("SELECT url,title FROM pages WHERE url>=? AND url<?", (prefix, upper)):
+    records = db.conn.execute("SELECT url,title FROM pages WHERE url>=? AND url<?", (prefix, upper))
+    subset = _subset(prefix, tuple((u, t) for u, t in records), grams, features) if indexed else records
+    for url, title in subset:
         path = unquote(url[len(prefix) :]).lower().rstrip("/").removesuffix(".html")
         leaf = path.split("/")[-1]
         leaf_terms = parts(leaf)

@@ -120,7 +120,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 "recall"
                 if fused == "preference"
                 else fused
-                if fused in ("goals", "recall", "hybrid18")
+                if fused in ("goals", "recall", "hybrid18", "tasks19")
                 else "noce"
                 if fused
                 else os.getenv("KWR_GPU_MODE", "full"),
@@ -131,16 +131,16 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         overlap = bool(directory and archive and profile(query)[0])
         sections = (
             pool.submit(_sections, archive, Path(directory), query, "https://" + PRODUCTS[key])
-            if fused == "hybrid18" and archive and directory and key
+            if fused in ("hybrid18", "tasks19") and archive and directory and key
             else None
         )
         if sections:
-            variants = variants[:2]
+            variants = variants[:1] if fused == "tasks19" else variants[:2]
         pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
         if archive:
             try:
                 with closing(Archive(archive, read_only=True)) as db:
-                    matches = headings(db, query)
+                    matches = headings(db, query, indexed=True) if fused == "tasks19" else headings(db, query)
                     if cascade and fused != "noindex" and directory and key:
                         try:
                             concepts = shortlist.retrieve(
@@ -148,10 +148,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                 Path(directory),
                                 query,
                                 "https://" + PRODUCTS[key],
-                                paired=fused in ("focused", "goals", "recall", "preference", "hybrid18"),
+                                paired=fused in ("focused", "goals", "recall", "preference", "hybrid18", "tasks19"),
                             )
                             groups.append(concepts)
-                            if fused in ("preference", "hybrid18") and key in ("numpy", "rust"):
+                            if fused in ("preference", "hybrid18", "tasks19") and key in ("numpy", "rust"):
                                 groups.append(
                                     contrast.domain(
                                         query,
@@ -159,7 +159,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                         str((Path(directory) / "chunks.sqlite").resolve()),
                                     )
                                 )
-                            if fused in ("recall", "preference", "hybrid18"):
+                            if fused in ("recall", "preference", "hybrid18", "tasks19"):
                                 groups.append(
                                     sections.result()
                                     if sections
@@ -218,13 +218,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if gpu is not None and archive:
             try:
                 rows = gpu.result()
-                if fused == "goals":
+                if fused in ("goals", "tasks19"):
                     if len(rows) % 2:
                         raise ValueError("Incomplete goal results")
                     mid = len(rows) // 2
                     goals = neural.resolve(archive, rows[mid:])
                     for h in goals:
-                        h.source = "goals"
+                        h.source = "tasks" if fused == "tasks19" else "goals"
                         h.metadata = {"goal_similarity": h.metadata["ruri"]}
                     groups.append(goals)
                     rows = rows[:mid]
@@ -303,7 +303,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             neural.boost(hits, extra)
         request_gpu = True
         if cascade and key:
-            uncertain = shortlist.select(hits, concepts, "https://" + PRODUCTS[key])
+            uncertain = shortlist.select(hits, concepts, "https://" + PRODUCTS[key], balanced=fused == "tasks19")
             request_gpu = fused == "always" or (fused != "cpu" and uncertain)
             if intent_mode and fused and directory:
                 try:
@@ -322,7 +322,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
             except (OSError, ValueError, TypeError, sqlite3.Error):
                 warnings.append("Fused GPU reranker unavailable")
-        if fused in diverse.MODES and fused not in ("nohead", "preference", "hybrid18"):
+        if fused in diverse.MODES and fused not in ("nohead", "preference", "hybrid18", "tasks19"):
             diverse.promote(hits)
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")

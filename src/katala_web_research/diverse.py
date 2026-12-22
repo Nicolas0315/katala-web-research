@@ -7,7 +7,18 @@ from urllib.parse import unquote
 
 from .models import SearchResult
 
-MODES = {"hybrid18", "preference", "recall", "goals", "focused", "diverse", "noscope", "contiguous", "nohead"}
+MODES = {
+    "tasks19",
+    "hybrid18",
+    "preference",
+    "recall",
+    "goals",
+    "focused",
+    "diverse",
+    "noscope",
+    "contiguous",
+    "nohead",
+}
 SCOPES = (
     (r"windows|win32|msvcrt|winreg", r"windows|ウィンドウズ|win32"),
     (r"macos|darwin|osx", r"macos|mac|マック"),
@@ -131,3 +142,26 @@ def promote(hits: list[SearchResult]) -> None:
     hits[: len(top)] = top
     for i, h in enumerate(hits, 1):
         h.rank = i
+
+
+def contenders(pool: list[SearchResult], limit: int) -> list[SearchResult]:
+    """Protect three leaders, then give dissenting evidence a reranking chance."""
+    chosen = pool[: min(limit, 3)]
+    covered = set()
+
+    def leaders(h: SearchResult) -> set[str]:
+        return {k for k, r in h.metadata.get("engine_ranks", {}).items() if r <= 3}
+
+    for h in chosen:
+        covered.update(leaders(h))
+    rest = pool[len(chosen) : 24]
+    while rest and len(chosen) < limit:
+
+        def utility(h: SearchResult) -> float:
+            return h.score + 3 * len(leaders(h) - covered) - 2 * h.metadata.get("constraint_conflict", 0)
+
+        best = max(rest, key=utility)
+        rest.remove(best)
+        chosen.append(best)
+        covered.update(leaders(best))
+    return chosen
