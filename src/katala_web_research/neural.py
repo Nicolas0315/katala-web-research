@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import socket
 import time
 from concurrent.futures import Future
@@ -18,7 +19,10 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(5)
         client.connect(endpoint)
-        client.sendall(json.dumps([query, prefix, mode], ensure_ascii=False).encode() + b"\n")
+        request: list[object] = [query, prefix, mode]
+        if os.getenv("KWR_WORKER_TIMING") == "1":
+            request.append(time.monotonic_ns())
+        client.sendall(json.dumps(request, ensure_ascii=False).encode() + b"\n")
         with client.makefile("rb") as reader:
             rows = json.loads(
                 reader.readline(

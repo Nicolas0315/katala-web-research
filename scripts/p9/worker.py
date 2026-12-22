@@ -220,6 +220,7 @@ def serve(worker, path):
         print("ready", os.getpid(), flush=True)
         while True:
             deadline = 0.0
+            sent = []
             sockets = []
             requests = []
             try:
@@ -236,6 +237,10 @@ def serve(worker, path):
                     conn.settimeout(1)
                     with conn.makefile("rb") as reader:
                         request = json.loads(reader.readline(131072))
+                    if isinstance(request, list) and len(request) == 4 and type(request[3]) is int:
+                        stamp = request.pop()
+                        if 0 <= time.monotonic_ns() - stamp <= 5_000_000_000:
+                            sent.append(stamp)
                     if (
                         not isinstance(request, list)
                         or len(request) != 3
@@ -273,7 +278,19 @@ def serve(worker, path):
                         )
                     requests.append(request)
                 start = time.perf_counter()
+                batch_ns = time.monotonic_ns()
                 answers = worker.infer(requests)
+                if sent:
+                    print(
+                        json.dumps(
+                            {
+                                "wait_ms": [(batch_ns - t) / 1e6 for t in sent],
+                                "infer_ms": (time.monotonic_ns() - batch_ns) / 1e6,
+                            }
+                        ),
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 print(len(answers), round((time.perf_counter() - start) * 1000, 2), flush=True)
                 for conn, answer in zip(sockets, answers, strict=True):
                     conn.sendall(json.dumps(answer, allow_nan=False).encode() + b"\n")

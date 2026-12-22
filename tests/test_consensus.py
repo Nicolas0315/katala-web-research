@@ -47,3 +47,23 @@ class ConsensusTests(unittest.TestCase):
         self.assertEqual(consensus.budget(pool), 10)
         pool[0].score += 2
         self.assertEqual(consensus.budget(pool), 0)
+
+    def test_guarded_domains(self):
+        a, b = hit(0), hit(1)
+        b.metadata.update(operation_score=3, object_match=1, action_match=1, focus_bonus=10)
+        for prefix in ("https://doc.rust-lang.org/", "https://developer.mozilla.org/"):
+            consensus.guarded([a, b], prefix)
+            self.assertGreater(a.score, b.score)
+        consensus.guarded([a, b], "https://numpy.org/doc/")
+        self.assertGreater(b.score, a.score)
+
+    def test_guarded_margin_and_target(self):
+        a, b = hit(0), hit(1)
+        b.metadata.update(operation_score=4, object_match=1, action_match=1, focus_bonus=9)
+        a.score = 5
+        consensus.guarded([a, b], "https://numpy.org/doc/")
+        self.assertGreater(a.score, b.score)
+        a.score = 2
+        a.metadata["route_target"] = True
+        consensus.guarded([a, b], "https://numpy.org/doc/")
+        self.assertGreater(a.score, b.score)

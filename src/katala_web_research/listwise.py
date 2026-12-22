@@ -132,6 +132,7 @@ def combine(
     rescue27: bool = False,
     dispatch28: bool = False,
     consensus29: bool = False,
+    guarded30: bool = False,
 ) -> int:
     from . import api_intent, consensus, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
 
@@ -144,6 +145,10 @@ def combine(
     # Only the kernel cohort improved both top-1 and top-5 on held-out development data.
     enabled = delta25 and (not focus26 or prefix == "https://docs.kernel.org/")
     weights = rank_delta.weights(path) if enabled else []
+    if guarded30 and enabled:
+        model = path / "guarded30.json"
+        refit = rank_delta.load(model, generation(model))
+        weights = [0.35 * a + 0.65 * b for a, b in zip(weights, refit, strict=True)]
     if focus26:
         for h in scoped:
             h.metadata["selection_score"] += 0.6 * h.metadata.get("focus_bonus", 0)
@@ -195,7 +200,9 @@ def combine(
             delta += m.get("operation_bonus", 0)
         m["joint_adjustment"] = delta
         h.score += delta
-    if consensus29:
+    if guarded30:
+        consensus.guarded(pool, prefix)
+    elif consensus29:
         consensus.arbitrate(pool)
     pool.sort(key=lambda h: -h.score)
     size = min(10 if dispatch28 else 5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 0.85 else 0

@@ -85,3 +85,16 @@ def budget(pool: list[SearchResult]) -> int:
         if pool[0].score - h.score <= 2 and (h.metadata.get("focus_bonus", 0) >= 7 or h.metadata.get("rescued")):
             return min(10, len(pool))
     return min(5, len(pool))
+
+
+def guarded(pool: list[SearchResult], prefix: str) -> None:
+    """Restrict operation overrides to strong array evidence and near ties."""
+    if len(pool) < 2 or prefix != "https://numpy.org/doc/":
+        return
+    leader, runner = sorted(pool, key=lambda h: -h.score)[:2]
+    if leader.metadata.get("route_target") or leader.score - runner.score > 1.5:
+        return
+    candidate = max(pool, key=lambda h: h.metadata["operation_score"])
+    if candidate is not runner or runner.metadata.get("focus_bonus", 0) < 7:
+        return
+    arbitrate([leader, runner])
