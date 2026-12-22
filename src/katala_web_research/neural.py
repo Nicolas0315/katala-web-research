@@ -155,12 +155,12 @@ def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[Se
     if len(rows) % 2 or len(rows) > 192:
         raise ValueError("Invalid dual ranking")
     urls = list(dict.fromkeys(row[0] for row in rows))
-    placeholders = ",".join("?" for _ in urls)
     with closing(Archive(archive, read_only=True)) as db:
         pages = {
             u: (t, s)
             for u, t, s in db.conn.execute(
-                "SELECT url,title,substr(content,1,480) FROM pages WHERE url IN (" + placeholders + ")", urls
+                "SELECT url,title,substr(content,1,480) FROM pages WHERE url IN (SELECT value FROM json_each(?))",
+                (json.dumps(urls),),
             )
         }
 
