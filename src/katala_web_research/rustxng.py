@@ -111,7 +111,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    consensus29 = fused == "consensus29"
+    guarded30 = fused == "guarded30"
+    consensus29 = guarded30 or fused == "consensus29"
     dispatch28 = consensus29 or fused == "dispatch28"
     operation_hits: list[SearchResult] = []
     rescue27 = fused == "rescue27"
@@ -184,8 +185,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                             groups.append(operation_hits)
                         if consensus29:
                             groups.append(consensus.related(db, key, query))
-                            focused_hits = operation_match.retrieve(db, key, query)
-                            groups.append(focused_hits)
+                            if not guarded30 or key in ("rust", "numpy"):
+                                focused_hits = operation_match.retrieve(db, key, query)
+                                groups.append(focused_hits)
                         if focus26:
                             focused_hits = (operation_match.retrieve if rescue27 else focus.retrieve)(db, key, query)
                             groups.append(focused_hits)
@@ -416,6 +418,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         rescue27=rescue27,
                         dispatch28=dispatch28,
                         consensus29=consensus29,
+                        guarded30=guarded30,
                     )
                     if hybrid22
                     else listwise.rank(
@@ -476,12 +479,16 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
 
 
 def serve(port: int, archive: Path | None, external_port: int | None) -> None:
-    if archive and os.getenv("KWR_FUSED") in ("focus26", "rescue27", "cached25", "consensus29") and archive.is_file():
+    if (
+        archive
+        and os.getenv("KWR_FUSED") in ("focus26", "rescue27", "cached25", "consensus29", "guarded30")
+        and archive.is_file()
+    ):
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29"):
+            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30"):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
     tool = {
