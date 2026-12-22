@@ -92,11 +92,12 @@ def expand(db: Archive, key: str, q: str) -> list[SearchResult]:
                 urls[hit.url] = int(hit.metadata["focus_bonus"])
     if not urls:
         return []
-    placeholders = ",".join("?" for _ in urls)
-    for url, title in db.conn.execute(
-        f"SELECT url,title FROM pages WHERE url IN ({placeholders}) ORDER BY url", tuple(urls)
-    ):
-        rows.append(SearchResult(url=url, title=title, source="operation", metadata={"operation_bonus": urls[url]}))
+    for url in sorted(urls):
+        row = db.conn.execute("SELECT title FROM pages WHERE url=?", (url,)).fetchone()
+        if row:
+            rows.append(
+                SearchResult(url=url, title=row[0], source="operation", metadata={"operation_bonus": urls[url]})
+            )
     rows.sort(key=lambda h: -h.metadata["operation_bonus"])
     for i, h in enumerate(rows, 1):
         h.rank = i
