@@ -20,9 +20,15 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
         client.connect(endpoint)
         client.sendall(json.dumps([query, prefix, mode], ensure_ascii=False).encode() + b"\n")
         with client.makefile("rb") as reader:
-            rows = json.loads(reader.readline(131072 if mode in ("tasks19", "meaning20", "list21") else 65536))
+            rows = json.loads(
+                reader.readline(
+                    262144 if mode == "hybrid22" else 131072 if mode in ("tasks19", "meaning20", "list21") else 65536
+                )
+            )
     if not isinstance(rows, list) or len(rows) > (
-        192
+        384
+        if mode == "hybrid22"
+        else 192
         if mode in ("tasks19", "meaning20", "list21")
         else 96
         if mode in ("recall", "hybrid18")
@@ -153,7 +159,7 @@ def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[Se
     """Materialize both rankings from a single read of each distinct URL."""
     if not rows:
         return [], []
-    if len(rows) % 2 or len(rows) > 192:
+    if len(rows) % 2 or len(rows) > 384:
         raise ValueError("Invalid dual ranking")
     urls = list(dict.fromkeys(row[0] for row in rows))
     with closing(Archive(archive, read_only=True)) as db:

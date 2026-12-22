@@ -111,3 +111,35 @@ def rank(text: str, hits: list[SearchResult], prefix: str, path: Path, docs: dic
         if i <= len(pool):
             h.metadata.update(cpu_rank=i, gpu_limit=size, gpu_requested=bool(size))
     return size
+
+
+def alignment(obj: float, action: float, conflict: float, contradiction: float) -> float:
+    """Require joint coverage and penalize explicit counterevidence."""
+    return 3.0 * obj * action - 3.5 * conflict - 2.0 * contradiction
+
+
+def combine(text: str, hits: list[SearchResult], prefix: str, path: Path, concepts: list[SearchResult]) -> int:
+    from . import intent_rank, shortlist
+
+    _, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
+    scoped = [h for h in hits if h.url.startswith(prefix)]
+    for h in scoped:
+        h.metadata["selection_score"] = dot(coarse(h.score, h.metadata), first)
+    pool = sorted(scoped, key=lambda h: -h.metadata["selection_score"])[:64]
+    if not pool:
+        return 0
+    shortlist.select(pool, concepts, prefix, balanced=True)
+    intent_rank.rank(text, pool, path, "meaning20")
+    for h in pool:
+        m = h.metadata
+        delta = alignment(m["object_match"], m["action_match"], m["action_conflict"], m["constraint_conflict"])
+        m["joint_adjustment"] = delta
+        h.score += delta
+    pool.sort(key=lambda h: -h.score)
+    size = min(5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 0.85 else 0
+    hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
+    for i, h in enumerate(hits, 1):
+        h.rank = i
+        if i <= len(pool):
+            h.metadata.update(cpu_rank=i, gpu_limit=size, gpu_requested=bool(size))
+    return size

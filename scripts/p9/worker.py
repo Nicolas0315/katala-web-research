@@ -122,7 +122,11 @@ class Worker:
     def infer(self, requests):
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
         qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
-        queries = ["query: " + q for q, _, mode in requests if mode in ("hybrid18", "tasks19", "meaning20", "list21")]
+        queries = [
+            "query: " + q
+            for q, _, mode in requests
+            if mode in ("hybrid18", "tasks19", "meaning20", "list21", "hybrid22")
+        ]
         if queries and self.spec_model is None:
             raise ValueError("Missing specification encoder")
         spec_vectors = iter(encode(self.spec_model, self.spec_tokenizer, queries)) if queries else iter(())
@@ -145,19 +149,39 @@ class Worker:
                 mask = (self.ids >= lo) & (self.ids < hi)
                 idx = self.ids[mask] - lo
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
-            if mode in ("recall", "hybrid18", "tasks19", "meaning20", "list21"):
+            if mode in ("recall", "hybrid18", "tasks19", "meaning20", "list21", "hybrid22"):
                 if self.goals is None:
                     raise ValueError("Goal index missing")
                 # One list and one vote per document across both vector representations.
                 scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
-            if mode in ("hybrid18", "tasks19", "meaning20", "list21"):
+            if mode in ("hybrid18", "tasks19", "meaning20", "list21", "hybrid22"):
                 scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ next(spec_vectors))
+            wide = mode == "hybrid22" and prefix.startswith(
+                (
+                    "https://numpy.org/",
+                    "https://doc.rust-lang.org/std/",
+                    "https://doc.rust-lang.org/",
+                    "https://docs.kernel.org/",
+                )
+            )
             best = scores.argsort()[::-1][
-                : (96 if mode in ("recall", "hybrid18", "tasks19", "meaning20", "list21") else 16)
+                : (
+                    192
+                    if wide
+                    else 96
+                    if mode in ("recall", "hybrid18", "tasks19", "meaning20", "list21", "hybrid22")
+                    else 16
+                )
             ]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
-            if mode in ("tasks19", "meaning20", "list21"):
-                matrix = self.screened if mode == "list21" else self.meaning if mode == "meaning20" else self.tasks
+            if mode in ("tasks19", "meaning20", "list21", "hybrid22"):
+                matrix = (
+                    self.screened
+                    if mode in ("list21", "hybrid22")
+                    else self.meaning
+                    if mode == "meaning20"
+                    else self.tasks
+                )
                 if matrix is None:
                     raise ValueError("Missing task index")
                 tasks = matrix[lo:hi] @ v
@@ -168,7 +192,7 @@ class Worker:
                 sims = self.goals[lo:hi] @ v
                 more = sims.argsort()[::-1][:16]
                 rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
-            elif mode not in ("noce", "recall", "hybrid18", "tasks19", "meaning20", "list21"):
+            elif mode not in ("noce", "recall", "hybrid18", "tasks19", "meaning20", "list21", "hybrid22"):
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -179,7 +203,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode not in ("goals", "recall", "noce", "hybrid18", "tasks19", "meaning20", "list21"):
+                if mode not in ("goals", "recall", "noce", "hybrid18", "tasks19", "meaning20", "list21", "hybrid22"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -237,10 +261,13 @@ def serve(worker, path):
                         "tasks19",
                         "meaning20",
                         "list21",
+                        "hybrid22",
                     ):
                         raise ValueError("Invalid mode")
                     if not requests:
-                        deadline = time.perf_counter() + (0.00015 if isinstance(mode, list) else 0.00055)
+                        deadline = time.perf_counter() + (
+                            0.00015 if isinstance(mode, list) else 0.0002 if mode == "hybrid22" else 0.00055
+                        )
                     requests.append(request)
                 start = time.perf_counter()
                 answers = worker.infer(requests)
