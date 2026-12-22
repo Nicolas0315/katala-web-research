@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from embed import encode
+from embed import encode_tensor
 from passages import passage
 from safetensors.torch import load_file
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
@@ -121,7 +121,7 @@ class Worker:
     @torch.inference_mode()
     def infer(self, requests):
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
-        qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
+        primary = encode_tensor(self.encoder, self.tokenizer, texts) if texts else None
         queries = [
             "query: " + q
             for q, _, mode in requests
@@ -129,7 +129,10 @@ class Worker:
         ]
         if queries and self.spec_model is None:
             raise ValueError("Missing specification encoder")
-        spec_vectors = iter(encode(self.spec_model, self.spec_tokenizer, queries)) if queries else iter(())
+        # Enqueue both encoders before synchronizing Metal with the host.
+        secondary = encode_tensor(self.spec_model, self.spec_tokenizer, queries) if queries else None
+        qv = iter(primary.cpu().numpy()) if primary is not None else iter(())
+        spec_vectors = iter(secondary.cpu().numpy()) if secondary is not None else iter(())
         pairs = []
         results = []
         for query, prefix, mode in requests:
