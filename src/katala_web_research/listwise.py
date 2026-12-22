@@ -135,6 +135,7 @@ def combine(
     guarded30: bool = False,
     mart31: bool = False,
     top5: bool = False,
+    selection33: bool = False,
 ) -> int:
     from . import (
         api_intent,
@@ -192,6 +193,10 @@ def combine(
         purpose_index.reserve(ordered, pool)
         tree_path = path / "mart31.json"
         trees = mart.load(tree_path, generation(tree_path))
+    if selection33:
+        from . import selection
+
+        selection.reserve(ordered, pool, selection.hints(text))
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
     for h in pool:
