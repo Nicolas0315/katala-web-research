@@ -25,6 +25,7 @@ from . import (
     focus,
     hybrid,
     intent_rank,
+    leader,
     listwise,
     mart,
     neural,
@@ -113,7 +114,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    top5 = fused == "mart31_top5"
+    leader32 = fused == "leader32"
+    top5 = leader32 or fused == "mart31_top5"
     mart31 = top5 or fused == "mart31"
     phrase_hits: list[SearchResult] = []
     guarded30 = mart31 or fused == "guarded30"
@@ -493,6 +495,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             mart.reorder(hits, Path(directory))
         except (OSError, TypeError, ValueError, KeyError):
             warnings.append("Top-five ranking unavailable")
+    if leader32 and directory and hits and "mart_score" in hits[0].metadata:
+        try:
+            leader.rerank(query, hits, Path(directory))
+        except (OSError, TypeError, ValueError, KeyError):
+            warnings.append("Leader model unavailable")
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
@@ -502,16 +509,16 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
     if (
         archive
         and os.getenv("KWR_FUSED")
-        in ("focus26", "rescue27", "cached25", "consensus29", "guarded30", "mart31", "mart31_top5")
+        in ("focus26", "rescue27", "cached25", "consensus29", "guarded30", "mart31", "mart31_top5", "leader32")
         and archive.is_file()
     ):
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5"):
+            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32"):
                 purpose_index.lookup(archive.resolve(), "")
-            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30", "mart31", "mart31_top5"):
+            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30", "mart31", "mart31_top5", "leader32"):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
     tool = {
