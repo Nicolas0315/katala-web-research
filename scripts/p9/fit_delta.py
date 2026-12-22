@@ -48,7 +48,11 @@ def main(path):
     scores = []
     for scale in [0.0, 0.25, 0.5, 0.75, 1.0]:
         counts = [
-            sum(int(y[np.argsort(-(s + scale * (x @ w)), kind="stable")[:k]].any()) for x, s, y in dev) for k in (1, 5)
+            sum(
+                int(y[np.argsort(-(s + np.clip(scale * (x @ w), -3.0, 3.0)), kind="stable")[:k]].any())
+                for x, s, y in dev
+            )
+            for k in (1, 5)
         ]
         print(scale, counts)
         scores.append((sum(counts), -scale))

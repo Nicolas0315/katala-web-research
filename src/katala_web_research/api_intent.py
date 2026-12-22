@@ -87,9 +87,14 @@ def lookup(key: str, q: str) -> str:
     if not operations.read_only(q) or not re.search("せず|しない|さず|ずに|なく|取り除かず", q):
         return ""
     if key == "git" and "一覧" in q:
-        for noun, leaf in (("作業ツリー", "worktree"), ("ブランチ", "branch"), ("タグ", "tag"), ("リモート", "remote")):
-            if noun in q:
-                return routing.GIT + leaf
+        objects = {"作業ツリー": "worktree", "ブランチ": "branch", "タグ": "tag", "リモート": "remote"}
+        nouns = "|".join(objects)
+        focus = re.split("せず|しない|さず|ずに|なく|取り除かず", q)[-1]
+        requested = set(re.findall(nouns, focus))
+        if not requested and re.fullmatch(r"(?:で|に|、|\s)*一覧.*", focus):
+            requested = set(re.findall(nouns, q))
+        if len(requested) == 1:
+            return routing.GIT + objects[requested.pop()]
     if key == "docker":
         found = operations.docker_target(q)
         if found:

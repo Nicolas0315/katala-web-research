@@ -19,6 +19,11 @@ class DeltaTests(unittest.TestCase):
         self.assertTrue(api_intent.lookup("docker", "Dockerでコンテナを削除せず一覧を見たい").endswith("container/ls"))
         self.assertFalse(api_intent.lookup("docker", "Dockerでコンテナを削除したい"))
 
+    def test_affirmative_listing(self):
+        self.assertTrue(api_intent.lookup("git", "Gitでブランチを削除せずタグ一覧を見たい").endswith("git-tag"))
+        self.assertFalse(api_intent.lookup("git", "Gitでブランチを削除せずファイル一覧を見たい"))
+        self.assertFalse(api_intent.lookup("git", "Gitでブランチを削除せずタグとリモートの一覧を見たい"))
+
     def test_budget(self):
         hits = [SearchResult(url=str(i), title="", metadata={"engine_ranks": {"a": i + 1}}) for i in range(200)]
         hits[-1].metadata["engine_ranks"]["b"] = 30
