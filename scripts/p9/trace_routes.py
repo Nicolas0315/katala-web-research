@@ -25,6 +25,10 @@ def trace(engine):
                     with lock:
                         records["goals"] = (None, urls[mid:])
                         records["ruri"] = (None, urls[:mid])
+            elif name == "sqlite_resolve":
+                urls = [h.url for group in result for h in group]
+            elif name == "cpu_rank":
+                urls = [h.url for h in args[1] if "cpu_rank" in h.metadata]
             elif name == "hybrid":
                 urls = [h.url for h in result[0]]
             else:
@@ -46,6 +50,9 @@ def trace(engine):
             *(([("chunks", engine.section_terms, "retrieve")]) if hasattr(engine, "section_terms") else []),
             ("archive", engine.Archive, "query"),
             ("worker", engine.neural, "fetch"),
+            *([("sqlite_resolve", engine.neural, "resolve_pair")] if hasattr(engine.neural, "resolve_pair") else []),
+            ("cpu_rank", engine.intent_rank, "rank"),
+            *([("cpu_rank", engine.listwise, "rank")] if hasattr(engine, "listwise") else []),
             ("sparse", engine.evidence, "find"),
             ("symbols", engine.symbols, "find"),
             ("definition", engine.definitions, "find"),
@@ -55,6 +62,9 @@ def trace(engine):
         import os
         from pathlib import Path
 
+        if "KWR_E5_DIR" not in os.environ:
+            yield records
+            return
         cls = type(index(Path(os.environ["KWR_E5_DIR"])))
         stack.enter_context(patch.object(cls, "candidates", wrap("hybrid", cls.candidates)))
         yield records

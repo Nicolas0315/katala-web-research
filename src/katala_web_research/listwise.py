@@ -1,0 +1,113 @@
+"""Two-stage learned retrieval with a query-grouped softmax final score."""
+
+import json
+import math
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from . import contrast, meaning
+from .models import SearchResult
+from .section_terms import generation
+
+ROUTES = (
+    "semantic",
+    "concept",
+    "sparse",
+    "ruri",
+    "tasks",
+    "chunks",
+    "rustxng",
+    "definition",
+    "archive",
+    "identifier",
+    "cli",
+    "domain",
+)
+
+
+def coarse(score: float, m: dict[str, Any]) -> list[float]:
+    ranks = m["engine_ranks"]
+    return [
+        score / 20,
+        len(ranks) / 6,
+        m.get("pairwise_score", 0) / 10,
+        m.get("purpose_score", 0) / 5,
+        m.get("cli_score", 0),
+        m.get("prototype_cosine", 0),
+        *[1 / math.sqrt(ranks[k]) if k in ranks else 0.0 for k in ROUTES],
+        *[float(k in ranks) for k in ROUTES],
+    ]
+
+
+def fine(
+    x: list[float],
+    query: tuple[set[str], set[str], set[str], set[str], set[int]],
+    url: str,
+    title: str,
+    desc: str,
+    goal: str,
+    out: str,
+) -> list[float]:
+    labels, _, name, body, _ = contrast.document(url, title, desc)
+    obj, act, _, jp, _ = query
+    ratio = meaning.ratio
+    return [
+        *x,
+        *meaning.features(query, desc, goal, out),
+        ratio(obj, labels),
+        ratio(act, labels),
+        ratio(jp, name),
+        ratio(jp, body),
+        ratio(obj, labels) * ratio(act, labels),
+    ]
+
+
+@lru_cache(maxsize=2)
+def load(
+    path: Path, version: tuple[int, int, int], model: tuple[int, int, int]
+) -> tuple[dict[str, list[str]], list[float], list[float]]:
+    facts = json.loads((path / "screened.json").read_text())
+    first, last = json.loads((path / "listwise.json").read_text())
+    if len(first) != 30 or len(last) != 48 or not all(math.isfinite(v) for v in first + last):
+        raise ValueError("Invalid listwise model")
+    return facts, first, last
+
+
+def dot(x: list[float], w: list[float]) -> float:
+    return sum(a * b for a, b in zip(x, w, strict=True))
+
+
+def rank(text: str, hits: list[SearchResult], prefix: str, path: Path, docs: dict[str, str]) -> int:
+    path = path.resolve()
+    facts, first, last = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
+    q = meaning.query(text)
+    rows = []
+    for h in hits:
+        if h.url.startswith(prefix):
+            x = coarse(h.score, h.metadata)
+            rows.append((dot(x, first), h, x))
+    rows.sort(key=lambda row: -row[0])
+    pool = []
+    for i, (value, h, x) in enumerate(rows[:64], 1):
+        goal, out = facts.get(h.url, ["", ""])
+        features = fine(x, q, h.url, h.title, docs.get(h.url, ""), goal, out)
+        result = dot(features, last)
+        h.metadata.update(
+            pool_rank=i,
+            pool_size=min(64, len(rows)),
+            selection_score=value,
+            listwise_score=result,
+            return_match=features[37],
+            constraint_conflict=features[36],
+        )
+        h.score = 3.5 * result
+        pool.append(h)
+    pool.sort(key=lambda h: -h.score)
+    size = min(5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 1.0 else 0
+    hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
+    for i, h in enumerate(hits, 1):
+        h.rank = i
+        if i <= len(pool):
+            h.metadata.update(cpu_rank=i, gpu_limit=size, gpu_requested=bool(size))
+    return size
