@@ -87,12 +87,11 @@ class Worker:
 
         self.purpose34 = None
         index34 = root / "neural/purpose34.npz"
-        if index34.exists():
+        if self.spec_model is not None and index34.exists():
             with np.load(index34, allow_pickle=False) as data:
                 vectors = data["vectors"]
                 if (
-                    self.spec_model is None
-                    or data["urls"].tolist() != self.urls
+                    data["urls"].tolist() != self.urls
                     or vectors.shape != self.specs.shape
                     or not np.isfinite(vectors).all()
                 ):
