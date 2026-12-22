@@ -139,7 +139,7 @@ def combine(
         if routed:
             m["route_target"] = "target" in m["engine_ranks"]
             if m["route_target"]:
-                delta += 12 if prefix.startswith(routing.NUMPY.split("reference")[0]) else 24
+                delta += routing.target_bonus(h.url)
         m["joint_adjustment"] = delta
         h.score += delta
     pool.sort(key=lambda h: -h.score)

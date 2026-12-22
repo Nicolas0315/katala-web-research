@@ -30,3 +30,16 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(len(kept), 64)
         self.assertIn(hits[-1], kept)
         self.assertEqual(kept[:2], hits[:2])
+
+    def test_file_qualifiers(self):
+        for label in ("追跡していない", "未追跡の", "無視された"):
+            target = routing.deletion("git", "Gitで" + label + "ファイルを削除したい")
+            self.assertEqual(target, routing.GIT + "clean")
+            self.assertFalse(routing.incompatible(routing.GIT + "clean", target))
+        self.assertEqual(routing.deletion("git", "Gitで追跡中のファイルを削除したい"), routing.GIT + "rm")
+        self.assertFalse(routing.deletion("git", "Gitでファイルを削除したい"))
+        self.assertFalse(routing.deletion("git", "Gitで追跡中と未追跡のファイルを削除したい"))
+
+    def test_target_bonus(self):
+        self.assertEqual(routing.target_bonus(routing.NUMPY + "max.html"), 12)
+        self.assertEqual(routing.target_bonus(routing.GIT + "worktree"), 24)

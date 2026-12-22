@@ -18,12 +18,21 @@ def deletion(key: str, text: str) -> str:
     if not parse(q).change or re.search("しない|したくない|しな|せず|残し|なく|ずに|禁止|取り除かない|消さない", q):
         return ""
     action = r"(?:削除|消去|取り除|消す|消したい|取り下げ|撤回|アンインストール)"
+    file_target = ""
+    if key == "git":
+        untracked = re.search(
+            "追跡していない|追跡されていない|未追跡|追跡外|管理外|管理されていない|未登録|無視された|無視している|untracked|ignored",
+            q,
+        )
+        tracked = re.search("追跡中|追跡済み|追跡している|追跡されている|管理下|管理中|登録済み", q)
+        if bool(untracked) != bool(tracked):
+            file_target = GIT + ("clean" if untracked else "rm")
     targets = {
         "git": {
             "作業ツリー|ワークツリー|worktree": GIT + "worktree",
             "ブランチ": GIT + "branch",
             "タグ": GIT + "tag",
-            "ファイル": GIT + "rm",
+            "ファイル": file_target,
         },
         "docker": {
             label: DOCKER + kind + "/rm"
@@ -130,3 +139,7 @@ def reserve(hits: list[SearchResult]) -> list[SearchResult]:
             break
         keep.add(h.url)
     return [h for h in hits if h.url in keep][:64]
+
+
+def target_bonus(url: str) -> float:
+    return 12.0 if url.startswith(NUMPY) else 24.0
