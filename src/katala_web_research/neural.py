@@ -26,11 +26,19 @@ def fetch(endpoint: str, query: str, prefix: str, mode: str | list[list[str]]) -
         with client.makefile("rb") as reader:
             rows = json.loads(
                 reader.readline(
-                    262144 if mode == "hybrid22" else 131072 if mode in ("tasks19", "meaning20", "list21") else 65536
+                    393216
+                    if mode == "purpose34"
+                    else 262144
+                    if mode == "hybrid22"
+                    else 131072
+                    if mode in ("tasks19", "meaning20", "list21")
+                    else 65536
                 )
             )
     if not isinstance(rows, list) or len(rows) > (
-        384
+        576
+        if mode == "purpose34"
+        else 384
         if mode == "hybrid22"
         else 192
         if mode in ("tasks19", "meaning20", "list21")
@@ -205,3 +213,19 @@ def resolve_pending(
     archive: Path, pending: Future[list], prepared: bool = False
 ) -> tuple[list[SearchResult], list[SearchResult]]:
     return resolve_pair(archive, pending.result(), prepared=prepared)
+
+
+def resolve_purpose(
+    archive: Path, pending: Future[list], goals: list[SearchResult]
+) -> tuple[list[SearchResult], list[SearchResult]]:
+    rows = pending.result()
+    if len(rows) % 3 or len(rows) > 576:
+        raise ValueError("Invalid purpose response")
+    n = len(rows) // 3
+    primary, secondary = resolve_pair(archive, rows[: 2 * n], prepared=True)
+    extra, _ = resolve_pair(archive, rows[2 * n :] * 2, prepared=True)
+    for h in extra:
+        h.source = "purpose34"
+        h.metadata = {"purpose34_similarity": h.metadata["ruri"]}
+    goals.extend(extra)
+    return primary, secondary

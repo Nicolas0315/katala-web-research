@@ -114,7 +114,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    selection33 = fused == "selection33"
+    purpose34 = fused == "purpose34"
+    purpose_hits: list[SearchResult] = []
+    selection33 = purpose34 or fused == "selection33"
     leader32 = selection33 or fused == "leader32"
     top5 = leader32 or fused == "mart31_top5"
     mart31 = top5 or fused == "mart31"
@@ -149,7 +151,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 endpoint,
                 query,
                 "https://" + PRODUCTS[key],
-                "hybrid22"
+                "purpose34"
+                if purpose34
+                else "hybrid22"
                 if hybrid22
                 else "recall"
                 if fused == "preference"
@@ -163,7 +167,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             else None
         )
         resolved = (
-            pool.submit(neural.resolve_pending, archive, gpu, prepared)
+            (
+                pool.submit(neural.resolve_purpose, archive, gpu, purpose_hits)
+                if purpose34
+                else pool.submit(neural.resolve_pending, archive, gpu, prepared)
+            )
             if fused == "list21" and archive and gpu
             else None
         )
@@ -304,6 +312,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 if fused in ("meaning20", "list21"):
                     extra, goals = resolved.result() if resolved else neural.resolve_pair(archive, rows)
                     groups.append(goals)
+                    if purpose_hits:
+                        groups.append(purpose_hits)
                 else:
                     if fused in ("goals", "tasks19"):
                         if len(rows) % 2:
@@ -438,6 +448,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         mart31=mart31,
                         top5=top5,
                         selection33=selection33,
+                        purpose34=purpose34,
                     )
                     if hybrid22
                     else listwise.rank(
@@ -509,6 +520,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             selection.rerank(query, hits, Path(directory))
         except (OSError, TypeError, ValueError, KeyError):
             warnings.append("Shortlist model unavailable")
+    if purpose34 and purpose_hits:
+        from . import purpose_fusion
+
+        purpose_fusion.apply(hits)
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
@@ -528,6 +543,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             "mart31_top5",
             "leader32",
             "selection33",
+            "purpose34",
         )
         and archive.is_file()
     ):
@@ -535,7 +551,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33"):
+            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33", "purpose34"):
                 purpose_index.lookup(archive.resolve(), "")
             if os.getenv("KWR_FUSED") in (
                 "rescue27",
@@ -545,6 +561,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
                 "mart31_top5",
                 "leader32",
                 "selection33",
+                "purpose34",
             ):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")

@@ -136,6 +136,7 @@ def combine(
     mart31: bool = False,
     top5: bool = False,
     selection33: bool = False,
+    purpose34: bool = False,
 ) -> int:
     from . import (
         api_intent,
@@ -197,6 +198,10 @@ def combine(
         from . import selection
 
         selection.reserve(ordered, pool, selection.hints(text))
+    if purpose34:
+        from . import purpose_fusion
+
+        purpose_fusion.reserve(ordered, pool)
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
     for h in pool:

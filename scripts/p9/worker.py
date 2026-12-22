@@ -85,6 +85,20 @@ class Worker:
                 ):
                     raise ValueError("Specification index mismatch")
 
+        self.purpose34 = None
+        index34 = root / "neural/purpose34.npz"
+        if index34.exists():
+            with np.load(index34, allow_pickle=False) as data:
+                vectors = data["vectors"]
+                if (
+                    self.spec_model is None
+                    or data["urls"].tolist() != self.urls
+                    or vectors.shape != self.specs.shape
+                    or not np.isfinite(vectors).all()
+                ):
+                    raise ValueError("Purpose index mismatch")
+                self.purpose34 = vectors
+
         self.tasks = None
         if (root / "neural/tasks.npz").exists():
             with np.load(root / "neural/tasks.npz", allow_pickle=False) as data:
@@ -120,6 +134,8 @@ class Worker:
 
     @torch.inference_mode()
     def infer(self, requests):
+        use_purpose = [mode == "purpose34" for _, _, mode in requests]
+        requests = [(q, p, "hybrid22" if mode == "purpose34" else mode) for q, p, mode in requests]
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
         primary = encode_tensor(self.encoder, self.tokenizer, texts) if texts else None
         queries = [
@@ -158,7 +174,8 @@ class Worker:
                 # One list and one vote per document across both vector representations.
                 scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
             if mode in ("hybrid18", "tasks19", "meaning20", "list21", "hybrid22"):
-                scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ next(spec_vectors))
+                spec = next(spec_vectors)
+                scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ spec)
             wide = mode == "hybrid22" and prefix.startswith(
                 (
                     "https://numpy.org/",
@@ -189,6 +206,11 @@ class Worker:
                     raise ValueError("Missing task index")
                 tasks = matrix[lo:hi] @ v
                 rows.extend([self.urls[lo + i], float(tasks[i]), None] for i in tasks.argsort()[::-1][: len(rows)])
+                if use_purpose[len(results)]:
+                    if self.purpose34 is None:
+                        raise ValueError("Missing purpose index")
+                    sims = self.purpose34[lo:hi] @ spec
+                    rows.extend([self.urls[lo + i], float(sims[i]), None] for i in sims.argsort()[::-1][: len(best)])
             elif mode == "goals":
                 if self.goals is None:
                     raise ValueError("Goal index missing")
@@ -270,6 +292,7 @@ def serve(worker, path):
                         "meaning20",
                         "list21",
                         "hybrid22",
+                        "purpose34",
                     ):
                         raise ValueError("Invalid mode")
                     if not requests:
