@@ -51,11 +51,8 @@ def trace(engine):
             ("archive", engine.Archive, "query"),
             ("worker", engine.neural, "fetch"),
             *([("sqlite_resolve", engine.neural, "resolve_pair")] if hasattr(engine.neural, "resolve_pair") else []),
-            *(
-                [("cpu_rank", engine.listwise, "rank")]
-                if hasattr(engine, "listwise")
-                else [("cpu_rank", engine.intent_rank, "rank")]
-            ),
+            ("cpu_rank", engine.intent_rank, "rank"),
+            *([("cpu_rank", engine.listwise, "rank")] if hasattr(engine, "listwise") else []),
             ("sparse", engine.evidence, "find"),
             ("symbols", engine.symbols, "find"),
             ("definition", engine.definitions, "find"),
@@ -65,6 +62,9 @@ def trace(engine):
         import os
         from pathlib import Path
 
+        if "KWR_E5_DIR" not in os.environ:
+            yield records
+            return
         cls = type(index(Path(os.environ["KWR_E5_DIR"])))
         stack.enter_context(patch.object(cls, "candidates", wrap("hybrid", cls.candidates)))
         yield records

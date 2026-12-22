@@ -100,6 +100,7 @@ def apply(query: str, hits: list[SearchResult]) -> None:
             h.score = max(h.score, hits[0].score + 1.5)
             h.metadata["operation_target"] = target
         allowed.append(h)
-    hits[:] = sorted(allowed, key=lambda h: -h.score)
+    learned = any("selection_score" in h.metadata for h in hits)
+    hits[:] = sorted(allowed, key=lambda h: (learned and "pool_rank" not in h.metadata, -h.score))
     for i, h in enumerate(hits, 1):
         h.rank = i
