@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from . import (
+    api_intent,
     cli_index,
     contrast,
     cross,
@@ -106,7 +107,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    precise = fused == "purpose24"
+    delta25 = fused == "delta25"
+    precise = delta25 or fused == "purpose24"
     routed = precise or fused == "route23"
     hybrid22 = routed or fused == "hybrid22"
     if hybrid22:
@@ -119,6 +121,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     context = SectionQuery()
     key = profile(query)[0]
     target = purpose_rank.indirect(key, query) if precise else routing.deletion(key, query) if routed else ""
+    lookup = api_intent.lookup(key, query) if delta25 else ""
     with ThreadPoolExecutor(max_workers=4) as pool:
         gpu = (
             pool.submit(
@@ -160,7 +163,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             try:
                 with closing(Archive(archive, read_only=True)) as db:
                     if routed:
-                        groups.append(routing.direct(db, key, query, target))
+                        groups.append(routing.direct(db, key, query, lookup or target))
+                        if delta25 and key in ("mdn", "javascript", "ブラウザ"):
+                            groups.append(api_intent.retrieve(db, query))
                     matches = (
                         headings(db, query, indexed=True, snapshot=True, prepared=precise)
                         if routed
@@ -308,7 +313,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         for hit in hits:
             if hit.url in term_hits:
                 hit.metadata["term_score"] = term_hits[hit.url].metadata["term_score"]
-        index.rank(query, hits, matches, scores)
+        active_hits = api_intent.active(hits) if delta25 and key != "python" else hits
+        index.rank(query, active_hits, matches, scores)
+        if active_hits is not hits:
+            # Retain the full tail for learned selection, without dense feature extraction.
+            hits.sort(key=lambda h: -h.score)
         purpose_scores = {h.url: h.metadata["purpose_score"] for h in candidates if "purpose_score" in h.metadata}
         if purpose_scores:
             for h in hits:
@@ -367,6 +376,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         concepts,
                         routed=routed,
                         precise=precise,
+                        delta25=delta25,
                     )
                     if hybrid22
                     else listwise.rank(
