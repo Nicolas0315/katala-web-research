@@ -127,8 +127,9 @@ def combine(
     *,
     routed: bool = False,
     precise: bool = False,
+    delta25: bool = False,
 ) -> int:
-    from . import intent_rank, purpose_rank, routing, shortlist
+    from . import api_intent, intent_rank, purpose_rank, rank_delta, routing, shortlist
 
     facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
@@ -136,6 +137,12 @@ def combine(
         h.metadata["selection_score"] = dot(coarse(h.score, h.metadata), first)
     if precise:
         purpose_rank.refine(text, prefix, scoped, facts)
+    weights = rank_delta.weights(path) if delta25 else []
+    if delta25 and prefix == "https://developer.mozilla.org/":
+        for h in scoped:
+            bonus = api_intent.bonus(text, h.url)
+            h.metadata["family_bonus"] = bonus
+            h.metadata["selection_score"] += bonus * 0.45
     ordered = sorted(scoped, key=lambda h: -h.metadata["selection_score"])
     if precise:
         extra = sorted(
@@ -157,6 +164,9 @@ def combine(
             m["route_target"] = "target" in m["engine_ranks"]
             if m["route_target"]:
                 delta += routing.target_bonus(h.url)
+        if delta25:
+            m["learned_delta"] = max(-3.0, min(3.0, dot(rank_delta.features(m), weights)))
+            delta += m["learned_delta"] + m.get("family_bonus", 0)
         m["joint_adjustment"] = delta
         h.score += delta
     pool.sort(key=lambda h: -h.score)
