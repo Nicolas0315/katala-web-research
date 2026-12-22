@@ -46,3 +46,8 @@ class ListwiseTest(unittest.TestCase):
         self.assertFalse(compatible("取得したい", "recursive lookup"))
         self.assertFalse(compatible("100件を取得したい", "list 10 items"))
         self.assertTrue(compatible("降順にしたい", "descending order"))
+
+    def test_joint_evidence(self):
+        self.assertGreater(listwise.alignment(1, 1, 0, 0), listwise.alignment(0, 1, 0, 0))
+        self.assertLess(listwise.alignment(1, 0, 1, 0), 0)
+        self.assertLess(listwise.alignment(1, 1, 0, 1), listwise.alignment(1, 1, 0, 0))

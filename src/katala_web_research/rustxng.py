@@ -104,6 +104,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
+    hybrid22 = fused == "hybrid22"
+    if hybrid22:
+        fused = "list21"
     intent_mode = fused in diverse.MODES or fused in ("intent", "noactions", "fixed8", "dynamic")
     cascade = intent_mode or fused in ("adaptive", "always", "cpu", "noindex")
     concepts: list[SearchResult] = []
@@ -118,7 +121,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 endpoint,
                 query,
                 "https://" + PRODUCTS[key],
-                "recall"
+                "hybrid22"
+                if hybrid22
+                else "recall"
                 if fused == "preference"
                 else fused
                 if fused in ("goals", "recall", "hybrid18", "tasks19", "meaning20", "list21")
@@ -138,6 +143,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         )
         if sections:
             variants = variants[:1] if fused in ("tasks19", "meaning20", "list21") else variants[:2]
+        if hybrid22 and sections:
+            # Limit the high-frequency product posting list on the local branch only.
+            _, words, inferred = profile(query)
+            terms = [w for w in words if w.lower() not in PRODUCTS] + inferred
+            compact = " ".join(dict.fromkeys(terms[:4]))
+            if compact and re.fullmatch(r"[a-zA-Z0-9_. +/-]+", compact):
+                variants = [compact]
         pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
         if archive:
             try:
@@ -328,15 +340,16 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if fused == "list21" and directory and key:
             try:
                 request_gpu = (
-                    listwise.rank(
+                    listwise.combine(query, hits, "https://" + PRODUCTS[key], Path(directory), concepts)
+                    if hybrid22
+                    else listwise.rank(
                         query,
                         hits,
                         "https://" + PRODUCTS[key],
                         Path(directory),
                         intent_rank.descriptions(Path(directory)),
                     )
-                    > 0
-                )
+                ) > 0
             except (OSError, TypeError, ValueError, KeyError):
                 warnings.append("Listwise model unavailable")
                 request_gpu = False
