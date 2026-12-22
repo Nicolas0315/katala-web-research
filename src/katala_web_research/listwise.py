@@ -133,8 +133,22 @@ def combine(
     dispatch28: bool = False,
     consensus29: bool = False,
     guarded30: bool = False,
+    mart31: bool = False,
+    top5: bool = False,
 ) -> int:
-    from . import api_intent, consensus, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
+    from . import (
+        api_intent,
+        consensus,
+        focus,
+        intent_rank,
+        mart,
+        purpose_index,
+        purpose_rank,
+        rank_delta,
+        rescue,
+        routing,
+        shortlist,
+    )
 
     facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
@@ -174,6 +188,10 @@ def combine(
         pool = rescue.select(scoped, pool, path)
     if consensus29:
         pool = consensus.reserve(ordered, pool)
+    if mart31:
+        purpose_index.reserve(ordered, pool)
+        tree_path = path / "mart31.json"
+        trees = mart.load(tree_path, generation(tree_path))
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
     for h in pool:
@@ -198,6 +216,11 @@ def combine(
         if dispatch28:
             m["dispatch28"] = True
             delta += m.get("operation_bonus", 0)
+        if mart31 and not m.get("route_target"):
+            delta += min(8.0, m.get("phrase_score", 0) / 6)
+            if not top5:
+                m["mart_score"] = mart.predict(trees, rank_delta.features(m))
+                delta += 8 * m["mart_score"]
         m["joint_adjustment"] = delta
         h.score += delta
     if guarded30:

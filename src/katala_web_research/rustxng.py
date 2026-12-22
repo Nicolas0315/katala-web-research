@@ -26,10 +26,12 @@ from . import (
     hybrid,
     intent_rank,
     listwise,
+    mart,
     neural,
     operation_match,
     operations,
     pairwise,
+    purpose_index,
     purpose_rank,
     routing,
     section_terms,
@@ -111,7 +113,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    guarded30 = fused == "guarded30"
+    top5 = fused == "mart31_top5"
+    mart31 = top5 or fused == "mart31"
+    phrase_hits: list[SearchResult] = []
+    guarded30 = mart31 or fused == "guarded30"
     consensus29 = guarded30 or fused == "consensus29"
     dispatch28 = consensus29 or fused == "dispatch28"
     operation_hits: list[SearchResult] = []
@@ -180,6 +185,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 with closing(Archive(archive, read_only=True)) as db:
                     if routed:
                         groups.append(routing.direct(db, key, query, lookup or target))
+                        if mart31 and key in ("javascript", "mdn", "ブラウザ", "css"):
+                            phrase_hits = purpose_index.lookup(db.path.resolve(), query)
+                            groups.append(phrase_hits)
                         if dispatch28:
                             operation_hits = dispatch.expand(db, key, query)
                             groups.append(operation_hits)
@@ -324,6 +332,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             warnings.append("External lookup unavailable")
     if target:
         hits[:] = [h for h in hits if not routing.incompatible(h.url, target)]
+    if phrase_hits:
+        phrases = {h.url: h.metadata["phrase_score"] for h in phrase_hits}
+        for h in hits:
+            if h.url in phrases:
+                h.metadata["phrase_score"] = phrases[h.url]
     if operation_hits:
         bonuses = {h.url: h.metadata["operation_bonus"] for h in operation_hits}
         for h in hits:
@@ -419,6 +432,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         dispatch28=dispatch28,
                         consensus29=consensus29,
                         guarded30=guarded30,
+                        mart31=mart31,
+                        top5=top5,
                     )
                     if hybrid22
                     else listwise.rank(
@@ -473,6 +488,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 warnings.append("Cross-encoder unavailable")
     else:
         operations.apply(query, hits)
+    if top5 and directory and hits and "cpu_rank" in hits[0].metadata:
+        try:
+            mart.reorder(hits, Path(directory))
+        except (OSError, TypeError, ValueError, KeyError):
+            warnings.append("Top-five ranking unavailable")
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
@@ -481,14 +501,17 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
 def serve(port: int, archive: Path | None, external_port: int | None) -> None:
     if (
         archive
-        and os.getenv("KWR_FUSED") in ("focus26", "rescue27", "cached25", "consensus29", "guarded30")
+        and os.getenv("KWR_FUSED")
+        in ("focus26", "rescue27", "cached25", "consensus29", "guarded30", "mart31", "mart31_top5")
         and archive.is_file()
     ):
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30"):
+            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5"):
+                purpose_index.lookup(archive.resolve(), "")
+            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30", "mart31", "mart31_top5"):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
     tool = {
