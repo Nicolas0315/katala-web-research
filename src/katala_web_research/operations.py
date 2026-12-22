@@ -78,15 +78,17 @@ def docker_target(query: str) -> str:
                 return kind + "/inspect"
             if re.search(r"(?:だけ|のみ|すべて|全て)(?:を|が|は)?(?:探|見つけ|見付け|洗い出|絞り込)", q):
                 return kind + "/ls"
-            if re.search(label + r"\s*(?:の?名前|名|の?id)?(?:を|の|は|が)?\s*(?:一覧|列挙|リスト|名前だけ|すべて表示)", q):
+            if re.search(
+                label + r"\s*(?:の?名前|名|の?id)?(?:を|の|は|が)?\s*(?:一覧|列挙|リスト|名前だけ|すべて表示)", q
+            ):
                 return kind + "/ls"
     return ""
 
 
-def apply(query: str, hits: list[SearchResult]) -> None:
+def apply(query: str, hits: list[SearchResult], *, prefer_cli: bool = True) -> None:
     if not hits or not read_only(query):
         return
-    target = docker_target(query)
+    target = docker_target(query) if prefer_cli else ""
     allowed = []
     for h in hits:
         u = urlsplit(h.url)

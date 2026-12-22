@@ -24,6 +24,7 @@ from . import (
     evidence,
     focus,
     hybrid,
+    intent_client,
     intent_rank,
     leader,
     listwise,
@@ -103,10 +104,6 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     warnings = []
     scores: dict[str, float] = {}
     directory = os.environ.get("KWR_E5_DIR")
-    variants = expand(query)
-    if directory and archive and len(variants) > 1:
-        # Avoid retrieving thousands of matches for a bare product name.
-        variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
     commands: list[SearchResult] = []
     sparse: list[SearchResult] = []
     defined: list[SearchResult] = []
@@ -114,7 +111,36 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    purpose34 = fused == "purpose34"
+    purpose34 = fused in ("purpose34", "intent35")
+    if fused == "intent35" and archive and not external_port:
+        name = profile(query)[0]
+        if intent_client.eligible(name, query) and not (
+            purpose_rank.indirect(name, query) or api_intent.lookup(name, query)
+        ):
+            try:
+                intent_socket = os.environ["KWR_INTENT_SOCKET"]
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    intent_future = pool.submit(intent_client.exchange, intent_socket, name, query)
+                    try:
+                        local = fetch(port, query)
+                    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+                        local = []
+                        warnings.append("Local RustXNG unavailable")
+                    selected = intent_client.resolve(archive, name, query, intent_future.result(), local)
+                return dict(
+                    queries=[query],
+                    external_attempted=False,
+                    warnings=warnings,
+                    results=[h.to_dict() for h in selected],
+                )
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, sqlite3.Error):
+                warnings.append("Intent ranking unavailable")
+                # Preserve the complete legacy search path when the optional model fails.
+
+    variants = expand(query)
+    if directory and archive and len(variants) > 1:
+        # Avoid retrieving thousands of matches for a bare product name.
+        variants = [variants[0]] + [v for v in variants[1:] if v.lower() not in PRODUCTS]
     purpose_hits: list[SearchResult] = []
     selection33 = purpose34 or fused == "selection33"
     leader32 = selection33 or fused == "leader32"
@@ -544,6 +570,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             "leader32",
             "selection33",
             "purpose34",
+            "intent35",
         )
         and archive.is_file()
     ):
@@ -551,7 +578,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33", "purpose34"):
+            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33", "purpose34", "intent35"):
                 purpose_index.lookup(archive.resolve(), "")
             if os.getenv("KWR_FUSED") in (
                 "rescue27",
@@ -562,6 +589,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
                 "leader32",
                 "selection33",
                 "purpose34",
+                "intent35",
             ):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
