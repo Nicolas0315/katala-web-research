@@ -76,6 +76,11 @@ def fetch(port: int, query: str, external: bool = False) -> list[SearchResult]:
     ]
 
 
+def _sections(archive: Path, directory: Path, query: str, prefix: str) -> list[SearchResult]:
+    with closing(Archive(archive, read_only=True)) as db:
+        return section_terms.retrieve(db, directory, query, prefix)
+
+
 def search(query: str, port: int, archive: Path | None, external_port: int | None = None) -> dict:
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise ValueError("Expected 1-500 characters")
@@ -115,7 +120,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 "recall"
                 if fused == "preference"
                 else fused
-                if fused in ("goals", "recall")
+                if fused in ("goals", "recall", "hybrid18")
                 else "noce"
                 if fused
                 else os.getenv("KWR_GPU_MODE", "full"),
@@ -124,6 +129,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             else None
         )
         overlap = bool(directory and archive and profile(query)[0])
+        sections = (
+            pool.submit(_sections, archive, Path(directory), query, "https://" + PRODUCTS[key])
+            if fused == "hybrid18" and archive and directory and key
+            else None
+        )
+        if sections:
+            variants = variants[:2]
         pending = [pool.submit(fetch, port, v) for v in variants] if overlap else []
         if archive:
             try:
@@ -136,10 +148,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                 Path(directory),
                                 query,
                                 "https://" + PRODUCTS[key],
-                                paired=fused in ("focused", "goals", "recall", "preference"),
+                                paired=fused in ("focused", "goals", "recall", "preference", "hybrid18"),
                             )
                             groups.append(concepts)
-                            if fused == "preference" and key in ("numpy", "rust"):
+                            if fused in ("preference", "hybrid18") and key in ("numpy", "rust"):
                                 groups.append(
                                     contrast.domain(
                                         query,
@@ -147,9 +159,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                                         str((Path(directory) / "chunks.sqlite").resolve()),
                                     )
                                 )
-                            if fused in ("recall", "preference"):
+                            if fused in ("recall", "preference", "hybrid18"):
                                 groups.append(
-                                    section_terms.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
+                                    sections.result()
+                                    if sections
+                                    else section_terms.retrieve(db, Path(directory), query, "https://" + PRODUCTS[key])
                                 )
                         except (OSError, sqlite3.Error):
                             warnings.append("Concept index unavailable")
@@ -308,7 +322,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 neural.rerank(endpoint, query, "https://" + PRODUCTS[key], hits, archive, context, fused)
             except (OSError, ValueError, TypeError, sqlite3.Error):
                 warnings.append("Fused GPU reranker unavailable")
-        if fused in diverse.MODES and fused not in ("nohead", "preference"):
+        if fused in diverse.MODES and fused not in ("nohead", "preference", "hybrid18"):
             diverse.promote(hits)
         operations.apply(query, hits)
         model_dir = os.environ.get("KWR_CROSS_DIR")
