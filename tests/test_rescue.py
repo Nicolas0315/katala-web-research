@@ -48,6 +48,23 @@ class RescueTests(unittest.TestCase):
             self.assertTrue(hits[0].url.endswith("/" + leaf))
             self.assertTrue(all(h.url.endswith("_event") == leaf.endswith("_event") for h in hits))
 
+    def test_event_hosts_and_properties(self):
+        self.db.close()
+        cases = [
+            ("キーを押したときに通知", "Element/keydown_event"),
+            ("ダブルクリックのイベント", "Element/dblclick_event"),
+            ("印刷前に通知", "Window/beforeprint_event"),
+            ("イベントの発生元を取得", "Event/target"),
+            ("マウスイベントの横座標を取得", "MouseEvent/clientX"),
+        ]
+        db = Archive(self.root / "archive")
+        self.addCleanup(db.close)
+        for _, name in cases:
+            db.upsert_page(PageSnapshot(api_intent.ROOT + name, name, "body", "official", "now"))
+        for q, name in cases:
+            with self.subTest(q=q):
+                self.assertIn(api_intent.ROOT + name, [h.url for h in op.mdn(db, q)])
+
     def test_rescue(self):
         hits = [
             SearchResult(

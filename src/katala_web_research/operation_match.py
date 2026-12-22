@@ -163,6 +163,10 @@ def numpy_pages(db: Archive, q: str) -> list[SearchResult]:
 
 
 def event_intent(q: str) -> bool:
+    if re.search("イベント.*(取得|調べ|読み取|参照|取り出|知りたい|確認)", q) and not re.search(
+        "通知を受け|検出|監視|購読|発生したら", q
+    ):
+        return False
     return bool(re.search("通知|イベント|検出|たび|瞬間|発生|監視|ときに|時に|に応じて", q)) and not re.search(
         "通知せず|イベントを使わず|通知なし", q
     )
@@ -175,7 +179,7 @@ def mdn(db: Archive, q: str) -> list[SearchResult]:
     names = {name for pattern, name in focus.FAMILIES if re.search(pattern, q)}
     if media:
         names.add("HTMLMediaElement")
-    if not names and event:
+    if event and leaves and not media:
         names.update(("Window", "Element", "Document"))
     choices = {
         h.url: (h.metadata["focus_bonus"], h.url, h.title)
