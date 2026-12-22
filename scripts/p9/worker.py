@@ -106,6 +106,9 @@ class Worker:
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
+            # Preserve request order across mixed stages while bounding the GPU batch.
+            if len(pairs) > 64:
+                raise ValueError("Reranker batch overflow")
             args = self.ct(pairs, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to("mps")
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
@@ -127,7 +130,9 @@ def serve(worker, path):
             requests = []
             try:
                 for i in range(4):
-                    if i and not select.select([server], [], [], 0.001)[0]:
+                    # Allow a shared window for short second-stage GPU batches.
+                    wait = 0.00035 if requests and isinstance(requests[0][2], list) else 0.001
+                    if i and not select.select([server], [], [], wait)[0]:
                         break
                     conn, _ = server.accept()
                     sockets.append(conn)
