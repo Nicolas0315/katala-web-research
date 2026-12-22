@@ -114,7 +114,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    leader32 = fused == "leader32"
+    selection33 = fused == "selection33"
+    leader32 = selection33 or fused == "leader32"
     top5 = leader32 or fused == "mart31_top5"
     mart31 = top5 or fused == "mart31"
     phrase_hits: list[SearchResult] = []
@@ -436,6 +437,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         guarded30=guarded30,
                         mart31=mart31,
                         top5=top5,
+                        selection33=selection33,
                     )
                     if hybrid22
                     else listwise.rank(
@@ -500,6 +502,13 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             leader.rerank(query, hits, Path(directory))
         except (OSError, TypeError, ValueError, KeyError):
             warnings.append("Leader model unavailable")
+    if selection33 and directory and hits and "cpu_rank" in hits[0].metadata:
+        from . import selection
+
+        try:
+            selection.rerank(query, hits, Path(directory))
+        except (OSError, TypeError, ValueError, KeyError):
+            warnings.append("Shortlist model unavailable")
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
@@ -509,16 +518,34 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
     if (
         archive
         and os.getenv("KWR_FUSED")
-        in ("focus26", "rescue27", "cached25", "consensus29", "guarded30", "mart31", "mart31_top5", "leader32")
+        in (
+            "focus26",
+            "rescue27",
+            "cached25",
+            "consensus29",
+            "guarded30",
+            "mart31",
+            "mart31_top5",
+            "leader32",
+            "selection33",
+        )
         and archive.is_file()
     ):
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32"):
+            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33"):
                 purpose_index.lookup(archive.resolve(), "")
-            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29", "guarded30", "mart31", "mart31_top5", "leader32"):
+            if os.getenv("KWR_FUSED") in (
+                "rescue27",
+                "consensus29",
+                "guarded30",
+                "mart31",
+                "mart31_top5",
+                "leader32",
+                "selection33",
+            ):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
     tool = {
