@@ -25,6 +25,7 @@ from . import (
     neural,
     operations,
     pairwise,
+    purpose_rank,
     routing,
     section_terms,
     shortlist,
@@ -105,7 +106,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    routed = fused == "route23"
+    precise = fused == "purpose24"
+    routed = precise or fused == "route23"
     hybrid22 = routed or fused == "hybrid22"
     if hybrid22:
         fused = "list21"
@@ -116,7 +118,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         fused = None
     context = SectionQuery()
     key = profile(query)[0]
-    target = routing.deletion(key, query) if routed else ""
+    target = purpose_rank.indirect(key, query) if precise else routing.deletion(key, query) if routed else ""
     with ThreadPoolExecutor(max_workers=4) as pool:
         gpu = (
             pool.submit(
@@ -160,7 +162,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                     if routed:
                         groups.append(routing.direct(db, key, query, target))
                     matches = (
-                        headings(db, query, indexed=True, snapshot=True)
+                        headings(db, query, indexed=True, snapshot=True, prepared=precise)
                         if routed
                         else headings(db, query, indexed=True)
                         if fused in ("tasks19", "meaning20", "list21")
@@ -357,7 +359,15 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if fused == "list21" and directory and key:
             try:
                 request_gpu = (
-                    listwise.combine(query, hits, "https://" + PRODUCTS[key], Path(directory), concepts, routed=routed)
+                    listwise.combine(
+                        query,
+                        hits,
+                        "https://" + PRODUCTS[key],
+                        Path(directory),
+                        concepts,
+                        routed=routed,
+                        precise=precise,
+                    )
                     if hybrid22
                     else listwise.rank(
                         query,

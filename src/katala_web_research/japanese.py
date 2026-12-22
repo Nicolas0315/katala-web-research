@@ -476,7 +476,9 @@ def _titles(path: str, version: tuple[int, int, int], prefix: str, upper: str) -
         )
 
 
-def headings(db: Archive, query: str, *, indexed: bool = False, snapshot: bool = False) -> list[SearchResult]:
+def headings(
+    db: Archive, query: str, *, indexed: bool = False, snapshot: bool = False, prepared: bool = False
+) -> list[SearchResult]:
     key, words, inferred = profile(query)
     if not key:
         return []
@@ -500,7 +502,21 @@ def headings(db: Archive, query: str, *, indexed: bool = False, snapshot: bool =
     from .section_terms import generation
 
     filepath = db.path.resolve() if snapshot else None
-    if filepath and indexed and not db.conn.in_transaction and not filepath.with_name(filepath.name + "-wal").exists():
+    disk = None
+    if prepared and indexed:
+        from .title_index import lookup
+
+        keys = grams.copy()
+        for word, tokens, _ in features:
+            keys.update(tokens)
+            if len(word) >= 4:
+                keys.add(word[:4])
+        disk = lookup(db, prefix, keys)
+    if disk is not None:
+        subset = disk
+    elif (
+        filepath and indexed and not db.conn.in_transaction and not filepath.with_name(filepath.name + "-wal").exists()
+    ):
         rows = _titles(str(filepath), generation(filepath), prefix, upper)
         subset = _subset(prefix, rows, grams, features)
     else:
