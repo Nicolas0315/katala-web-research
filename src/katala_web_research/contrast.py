@@ -272,12 +272,20 @@ def domain(query: str, prefix: str, filename: str) -> list[SearchResult]:
     ]
 
 
-def apply(query: str, pool: list[SearchResult], docs: dict[str, str]) -> int:
+def apply(query: str, pool: list[SearchResult], docs: dict[str, str], *, specialized: bool = False) -> int:
+    from .domain_offsets import OFFSETS
+    from .japanese import PRODUCTS, profile
+
+    offsets = OFFSETS.get(PRODUCTS.get(profile(query)[0], "")) if specialized else None
     q = query_features(query)
     for h in pool:
         x = features(q, h, docs.get(h.url, ""))
         preference = sum(a * b for a, b in zip(x, WEIGHTS, strict=True))
         m = h.metadata
+        if offsets:
+            delta = sum(a * b for a, b in zip(x, offsets, strict=True))
+            preference += delta
+            m["domain_score"] = round(delta, 5)
         m.update(preference=round(preference, 5), constraint_match=x[7], constraint_conflict=x[8])
         position = m["engine_ranks"].get("domain")
         h.score = 0.3 * h.score + 3.2 * preference + (5 / math.sqrt(position) if position else 0)
@@ -285,4 +293,6 @@ def apply(query: str, pool: list[SearchResult], docs: dict[str, str]) -> int:
     if len(pool) < 2:
         return 0
     gap = pool[0].score - pool[1].score
+    if specialized:
+        return min(len(pool), 4) if gap < 1.1 else 0
     return min(len(pool), 8 if gap < 0.55 else 4 if gap < 1.4 else 0)

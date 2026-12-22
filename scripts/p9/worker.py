@@ -66,10 +66,33 @@ class Worker:
                 if not np.isfinite(self.goals).all():
                     raise ValueError("Nonfinite goal index")
 
+        self.spec_model = None
+        path = os.environ.get("KWR_SPEC_MODEL")
+        if path:
+            self.spec_tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+            self.spec_model = (
+                AutoModel.from_pretrained(path, local_files_only=True, attn_implementation="eager")
+                .eval()
+                .half()
+                .to("mps")
+            )
+            with np.load(root / "neural/specs.npz", allow_pickle=False) as data:
+                self.specs = data["vectors"]
+                if (
+                    data["urls"].tolist() != self.urls
+                    or self.specs.shape != (len(self.urls), self.spec_model.config.hidden_size)
+                    or not np.isfinite(self.specs).all()
+                ):
+                    raise ValueError("Specification index mismatch")
+
     @torch.inference_mode()
     def infer(self, requests):
         texts = ["検索クエリ: " + q for q, _, mode in requests if isinstance(mode, str)]
         qv = iter(encode(self.encoder, self.tokenizer, texts)) if texts else iter(())
+        queries = ["query: " + q for q, _, mode in requests if mode == "hybrid18"]
+        if queries and self.spec_model is None:
+            raise ValueError("Missing specification encoder")
+        spec_vectors = iter(encode(self.spec_model, self.spec_tokenizer, queries)) if queries else iter(())
         pairs = []
         results = []
         for query, prefix, mode in requests:
@@ -89,12 +112,14 @@ class Worker:
                 mask = (self.ids >= lo) & (self.ids < hi)
                 idx = self.ids[mask] - lo
                 scores[idx] = np.maximum(scores[idx], self.examples[mask] @ v - 0.03)
-            if mode == "recall":
+            if mode in ("recall", "hybrid18"):
                 if self.goals is None:
                     raise ValueError("Goal index missing")
                 # One list and one vote per document across both vector representations.
                 scores = 0.7 * scores + 0.3 * (self.goals[lo:hi] @ v)
-            best = scores.argsort()[::-1][: (96 if mode == "recall" else 16)]
+            if mode == "hybrid18":
+                scores = 0.5 * scores + 0.5 * (self.specs[lo:hi] @ next(spec_vectors))
+            best = scores.argsort()[::-1][: (96 if mode in ("recall", "hybrid18") else 16)]
             rows = [[self.urls[lo + i], float(scores[i]), None] for i in best]
             if mode == "goals":
                 if self.goals is None:
@@ -102,7 +127,7 @@ class Worker:
                 sims = self.goals[lo:hi] @ v
                 more = sims.argsort()[::-1][:16]
                 rows.extend([self.urls[lo + i], float(sims[i]), None] for i in more)
-            elif mode not in ("noce", "recall"):
+            elif mode not in ("noce", "recall", "hybrid18"):
                 pairs.extend((query, self.desc[u]) for u, _, _ in rows[:6])
             results.append(rows)
         if pairs:
@@ -113,7 +138,7 @@ class Worker:
             values = self.model(**args).logits.float().flatten().tolist()
             offset = 0
             for (_, _, mode), rows in zip(requests, results, strict=True):
-                if mode not in ("goals", "recall", "noce"):
+                if mode not in ("goals", "recall", "noce", "hybrid18"):
                     for row in rows if isinstance(mode, list) else rows[:6]:
                         row[2] = values[offset]
                         offset += 1
@@ -157,7 +182,7 @@ def serve(worker, path):
                             for url, section in mode
                         ):
                             raise ValueError("Invalid passages")
-                    elif mode not in ("full", "noce", "noqa", "goals", "recall"):
+                    elif mode not in ("full", "noce", "noqa", "goals", "recall", "hybrid18"):
                         raise ValueError("Invalid mode")
                     requests.append(request)
                 start = time.perf_counter()

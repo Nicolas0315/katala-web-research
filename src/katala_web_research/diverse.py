@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 from .models import SearchResult
 
-MODES = {"preference", "recall", "goals", "focused", "diverse", "noscope", "contiguous", "nohead"}
+MODES = {"hybrid18", "preference", "recall", "goals", "focused", "diverse", "noscope", "contiguous", "nohead"}
 SCOPES = (
     (r"windows|win32|msvcrt|winreg", r"windows|ウィンドウズ|win32"),
     (r"macos|darwin|osx", r"macos|mac|マック"),
