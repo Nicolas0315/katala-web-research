@@ -119,15 +119,30 @@ def alignment(obj: float, action: float, conflict: float, contradiction: float) 
 
 
 def combine(
-    text: str, hits: list[SearchResult], prefix: str, path: Path, concepts: list[SearchResult], *, routed: bool = False
+    text: str,
+    hits: list[SearchResult],
+    prefix: str,
+    path: Path,
+    concepts: list[SearchResult],
+    *,
+    routed: bool = False,
+    precise: bool = False,
 ) -> int:
-    from . import intent_rank, routing, shortlist
+    from . import intent_rank, purpose_rank, routing, shortlist
 
-    _, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
+    facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
     for h in scoped:
         h.metadata["selection_score"] = dot(coarse(h.score, h.metadata), first)
+    if precise:
+        purpose_rank.refine(text, prefix, scoped, facts)
     ordered = sorted(scoped, key=lambda h: -h.metadata["selection_score"])
+    if precise:
+        extra = sorted(
+            (h for h in ordered[56:] if "vector_support" in h.metadata), key=lambda h: -h.metadata["vector_support"]
+        )[:8]
+        chosen = {v.url for v in extra}
+        ordered = extra + [h for h in ordered if h.url not in chosen]
     pool = routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
@@ -136,6 +151,8 @@ def combine(
     for h in pool:
         m = h.metadata
         delta = alignment(m["object_match"], m["action_match"], m["action_conflict"], m["constraint_conflict"])
+        if precise:
+            delta += m["purpose_delta"]
         if routed:
             m["route_target"] = "target" in m["engine_ranks"]
             if m["route_target"]:
