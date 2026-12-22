@@ -356,7 +356,7 @@ WEIGHTS = [
 ]
 
 
-def select(hits: list[SearchResult], concepts: list[SearchResult], prefix: str) -> bool:
+def select(hits: list[SearchResult], concepts: list[SearchResult], prefix: str, *, balanced: bool = False) -> bool:
     """Reserve source leaders before filling from the learned global ranking."""
     scoped = [h for h in hits if h.url.startswith(prefix)]
     if not scoped:
@@ -367,6 +367,13 @@ def select(hits: list[SearchResult], concepts: list[SearchResult], prefix: str) 
     for i, h in enumerate(scoped):
         for name, rank in h.metadata.get("engine_ranks", {}).items():
             sources[name].append((rank, i))
+    if balanced:
+        # Reserve deeper semantic matches before round-robin fill.
+        for route, depth in (("ruri", 20), ("tasks", 12), ("chunks", 10), ("semantic", 8)):
+            for _, i in sorted(sources.get(route, []))[:depth]:
+                if len(pool) >= 56:
+                    break
+                pool[scoped[i].url] = scoped[i]
     buckets = [sorted(sources[name]) for name in sorted(sources)]
     for pos in range(6):
         for bucket in buckets:
