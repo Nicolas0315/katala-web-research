@@ -118,14 +118,17 @@ def alignment(obj: float, action: float, conflict: float, contradiction: float) 
     return 3.0 * obj * action - 3.5 * conflict - 2.0 * contradiction
 
 
-def combine(text: str, hits: list[SearchResult], prefix: str, path: Path, concepts: list[SearchResult]) -> int:
-    from . import intent_rank, shortlist
+def combine(
+    text: str, hits: list[SearchResult], prefix: str, path: Path, concepts: list[SearchResult], *, routed: bool = False
+) -> int:
+    from . import intent_rank, routing, shortlist
 
     _, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
     for h in scoped:
         h.metadata["selection_score"] = dot(coarse(h.score, h.metadata), first)
-    pool = sorted(scoped, key=lambda h: -h.metadata["selection_score"])[:64]
+    ordered = sorted(scoped, key=lambda h: -h.metadata["selection_score"])
+    pool = routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
     shortlist.select(pool, concepts, prefix, balanced=True)
@@ -133,6 +136,10 @@ def combine(text: str, hits: list[SearchResult], prefix: str, path: Path, concep
     for h in pool:
         m = h.metadata
         delta = alignment(m["object_match"], m["action_match"], m["action_conflict"], m["constraint_conflict"])
+        if routed:
+            m["route_target"] = "target" in m["engine_ranks"]
+            if m["route_target"]:
+                delta += 12 if prefix.startswith(routing.NUMPY.split("reference")[0]) else 24
         m["joint_adjustment"] = delta
         h.score += delta
     pool.sort(key=lambda h: -h.score)
