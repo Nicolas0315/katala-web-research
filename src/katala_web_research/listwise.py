@@ -128,8 +128,9 @@ def combine(
     routed: bool = False,
     precise: bool = False,
     delta25: bool = False,
+    focus26: bool = False,
 ) -> int:
-    from . import api_intent, intent_rank, purpose_rank, rank_delta, routing, shortlist
+    from . import api_intent, focus, intent_rank, purpose_rank, rank_delta, routing, shortlist
 
     facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
@@ -137,8 +138,13 @@ def combine(
         h.metadata["selection_score"] = dot(coarse(h.score, h.metadata), first)
     if precise:
         purpose_rank.refine(text, prefix, scoped, facts)
-    weights = rank_delta.weights(path) if delta25 else []
-    if delta25 and prefix == "https://developer.mozilla.org/":
+    # Only the kernel cohort improved both top-1 and top-5 on held-out development data.
+    enabled = delta25 and (not focus26 or prefix == "https://docs.kernel.org/")
+    weights = rank_delta.weights(path) if enabled else []
+    if focus26:
+        for h in scoped:
+            h.metadata["selection_score"] += 0.6 * h.metadata.get("focus_bonus", 0)
+    elif delta25 and prefix == "https://developer.mozilla.org/":
         for h in scoped:
             bonus = api_intent.bonus(text, h.url)
             h.metadata["family_bonus"] = bonus
@@ -150,7 +156,7 @@ def combine(
         )[:8]
         chosen = {v.url for v in extra}
         ordered = extra + [h for h in ordered if h.url not in chosen]
-    pool = routing.reserve(ordered) if routed else ordered[:64]
+    pool = focus.reserve(ordered) if focus26 else routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
     shortlist.select(pool, concepts, prefix, balanced=True)
@@ -164,7 +170,10 @@ def combine(
             m["route_target"] = "target" in m["engine_ranks"]
             if m["route_target"]:
                 delta += routing.target_bonus(h.url)
-        if delta25:
+        if focus26:
+            m["focus26"] = True
+            delta += m.get("focus_bonus", 0)
+        if enabled:
             m["learned_delta"] = max(-3.0, min(3.0, dot(rank_delta.features(m), weights)))
             delta += m["learned_delta"] + m.get("family_bonus", 0)
         m["joint_adjustment"] = delta

@@ -155,21 +155,25 @@ def rerank(
         hit.rank = rank
 
 
-def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[SearchResult]]:
+def resolve_pair(archive: Path, rows: list, *, prepared: bool = False) -> tuple[list[SearchResult], list[SearchResult]]:
     """Materialize both rankings from a single read of each distinct URL."""
     if not rows:
         return [], []
     if len(rows) % 2 or len(rows) > 384:
         raise ValueError("Invalid dual ranking")
     urls = list(dict.fromkeys(row[0] for row in rows))
-    with closing(Archive(archive, read_only=True)) as db:
-        pages = {
-            u: (t, s)
-            for u, t, s in db.conn.execute(
-                "SELECT url,title,substr(content,1,480) FROM pages WHERE url IN (SELECT value FROM json_each(?))",
-                (json.dumps(urls),),
-            )
-        }
+    from .focus import projection
+
+    pages = projection(archive) if prepared else None
+    if pages is None:
+        with closing(Archive(archive, read_only=True)) as db:
+            pages = {
+                u: (t, s)
+                for u, t, s in db.conn.execute(
+                    "SELECT url,title,substr(content,1,480) FROM pages WHERE url IN (SELECT value FROM json_each(?))",
+                    (json.dumps(urls),),
+                )
+            }
 
     def resolve_group(group: list, source: str, key: str) -> list[SearchResult]:
         hits: list[SearchResult] = []
@@ -192,5 +196,7 @@ def resolve_pair(archive: Path, rows: list) -> tuple[list[SearchResult], list[Se
     return resolve_group(rows[:mid], "ruri", "ruri"), resolve_group(rows[mid:], "tasks", "goal_similarity")
 
 
-def resolve_pending(archive: Path, pending: Future[list]) -> tuple[list[SearchResult], list[SearchResult]]:
-    return resolve_pair(archive, pending.result())
+def resolve_pending(
+    archive: Path, pending: Future[list], prepared: bool = False
+) -> tuple[list[SearchResult], list[SearchResult]]:
+    return resolve_pair(archive, pending.result(), prepared=prepared)

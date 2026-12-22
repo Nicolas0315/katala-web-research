@@ -9,12 +9,16 @@ import torch
 from transformers import AutoModel, AutoTokenizer
 
 
-def encode(model, tokenizer, texts):
+def encode_tensor(model, tokenizer, texts):
     data = tokenizer(texts, padding=True, truncation=True, max_length=72, return_tensors="pt").to(model.device)
     mask = data.attention_mask.unsqueeze(-1)
     with torch.inference_mode():
         hidden = model(**data).last_hidden_state
-        return torch.nn.functional.normalize((hidden.float() * mask).sum(1) / mask.sum(1)).cpu().numpy()
+        return torch.nn.functional.normalize((hidden.float() * mask).sum(1) / mask.sum(1))
+
+
+def encode(model, tokenizer, texts):
+    return encode_tensor(model, tokenizer, texts).cpu().numpy()
 
 
 if __name__ == "__main__":
