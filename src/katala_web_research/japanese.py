@@ -466,7 +466,17 @@ def _subset(
     return [rows[i] for i in sorted({i for k in keys for i in index.get(k, [])})]
 
 
-def headings(db: Archive, query: str, *, indexed: bool = False) -> list[SearchResult]:
+@lru_cache(maxsize=12)
+def _titles(path: str, version: tuple[int, int, int], prefix: str, upper: str) -> tuple[tuple[str, str], ...]:
+    from contextlib import closing
+
+    with closing(Archive(path, read_only=True)) as db:
+        return tuple(
+            (u, t) for u, t in db.conn.execute("SELECT url,title FROM pages WHERE url>=? AND url<?", (prefix, upper))
+        )
+
+
+def headings(db: Archive, query: str, *, indexed: bool = False, snapshot: bool = False) -> list[SearchResult]:
     key, words, inferred = profile(query)
     if not key:
         return []
@@ -487,8 +497,15 @@ def headings(db: Archive, query: str, *, indexed: bool = False) -> list[SearchRe
     features = [(w, parts(w), score) for w, score in weights.items() if parts(w)]
     grams = {s[i : i + 2] for s in re.findall(r"[ァ-ヶ一-龥ー]{2,}", query) for i in range(len(s) - 1)}
     candidates = []
-    records = db.conn.execute("SELECT url,title FROM pages WHERE url>=? AND url<?", (prefix, upper))
-    subset = _subset(prefix, tuple((u, t) for u, t in records), grams, features) if indexed else records
+    from .section_terms import generation
+
+    filepath = db.path.resolve() if snapshot else None
+    if filepath and indexed and not db.conn.in_transaction and not filepath.with_name(filepath.name + "-wal").exists():
+        rows = _titles(str(filepath), generation(filepath), prefix, upper)
+        subset = _subset(prefix, rows, grams, features)
+    else:
+        records = db.conn.execute("SELECT url,title FROM pages WHERE url>=? AND url<?", (prefix, upper))
+        subset = _subset(prefix, tuple((u, t) for u, t in records), grams, features) if indexed else list(records)
     for url, title in subset:
         path = unquote(url[len(prefix) :]).lower().rstrip("/").removesuffix(".html")
         leaf = path.split("/")[-1]
@@ -534,7 +551,10 @@ def headings(db: Archive, query: str, *, indexed: bool = False) -> list[SearchRe
     candidates.sort(key=lambda v: (-v[0], len(v[1]), v[1]))
     out: list[SearchResult] = []
     for score, url, title in candidates[:8]:
-        snippet = db.conn.execute("SELECT substr(content,1,400) FROM pages WHERE url=?", (url,)).fetchone()[0]
+        row = db.conn.execute("SELECT substr(content,1,400) FROM pages WHERE url=?", (url,)).fetchone()
+        if row is None:
+            continue
+        snippet = row[0]
         out.append(
             SearchResult(
                 title=title,

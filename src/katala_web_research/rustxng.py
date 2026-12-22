@@ -25,6 +25,7 @@ from . import (
     neural,
     operations,
     pairwise,
+    routing,
     section_terms,
     shortlist,
     symbols,
@@ -104,7 +105,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    hybrid22 = fused == "hybrid22"
+    routed = fused == "route23"
+    hybrid22 = routed or fused == "hybrid22"
     if hybrid22:
         fused = "list21"
     intent_mode = fused in diverse.MODES or fused in ("intent", "noactions", "fixed8", "dynamic")
@@ -114,6 +116,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         fused = None
     context = SectionQuery()
     key = profile(query)[0]
+    target = routing.deletion(key, query) if routed else ""
     with ThreadPoolExecutor(max_workers=4) as pool:
         gpu = (
             pool.submit(
@@ -154,8 +157,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if archive:
             try:
                 with closing(Archive(archive, read_only=True)) as db:
+                    if routed:
+                        groups.append(routing.direct(db, key, query, target))
                     matches = (
-                        headings(db, query, indexed=True)
+                        headings(db, query, indexed=True, snapshot=True)
+                        if routed
+                        else headings(db, query, indexed=True)
                         if fused in ("tasks19", "meaning20", "list21")
                         else headings(db, query)
                     )
@@ -281,7 +288,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             hits = fuse(groups + [fetch(external_port, query, True)], matches)
         except (OSError, HTTPException, ValueError, KeyError, TypeError):
             warnings.append("External lookup unavailable")
-    if scores:
+    if target:
+        hits[:] = [h for h in hits if not routing.incompatible(h.url, target)]
+    if scores and hits:
         # Fusion may have selected the title or keyword hit for this URL.
         passages = {h.url: h for h in candidates if "section_cosine" in h.metadata}
         for hit in hits:
@@ -331,7 +340,15 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             for i, h in enumerate(hits, 1):
                 h.rank = i
         try:
-            pairwise.rank(query, hits)
+            if routed and len(hits) > 128:
+                # Spend feature extraction on leading results plus strong single-route hits.
+                active = hits[:128] + [
+                    h for h in hits[128:] if min(h.metadata["engine_ranks"].values(), default=99) <= 12
+                ]
+                pairwise.rank(query, active)
+                hits.sort(key=lambda h: -h.score)
+            else:
+                pairwise.rank(query, hits)
         except (ValueError, TypeError, OSError, KeyError):
             warnings.append("Pairwise model unavailable")
         if extra:
@@ -340,7 +357,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         if fused == "list21" and directory and key:
             try:
                 request_gpu = (
-                    listwise.combine(query, hits, "https://" + PRODUCTS[key], Path(directory), concepts)
+                    listwise.combine(query, hits, "https://" + PRODUCTS[key], Path(directory), concepts, routed=routed)
                     if hybrid22
                     else listwise.rank(
                         query,
