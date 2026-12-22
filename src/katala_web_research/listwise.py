@@ -131,8 +131,9 @@ def combine(
     focus26: bool = False,
     rescue27: bool = False,
     dispatch28: bool = False,
+    consensus29: bool = False,
 ) -> int:
-    from . import api_intent, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
+    from . import api_intent, consensus, focus, intent_rank, purpose_rank, rank_delta, rescue, routing, shortlist
 
     facts, first, _ = load(path, generation(path / "screened.json"), generation(path / "listwise.json"))
     scoped = [h for h in hits if h.url.startswith(prefix)]
@@ -164,8 +165,10 @@ def combine(
     pool = focus.reserve(ordered) if focus26 else routing.reserve(ordered) if routed else ordered[:64]
     if not pool:
         return 0
-    if rescue27 or (dispatch28 and prefix == "https://developer.mozilla.org/"):
+    if consensus29 or rescue27 or (dispatch28 and prefix == "https://developer.mozilla.org/"):
         pool = rescue.select(scoped, pool, path)
+    if consensus29:
+        pool = consensus.reserve(ordered, pool)
     shortlist.select(pool, concepts, prefix, balanced=True)
     intent_rank.rank(text, pool, path, "meaning20")
     for h in pool:
@@ -182,6 +185,8 @@ def combine(
         if focus26:
             m["focus26"] = True
             delta += m.get("focus_bonus", 0)
+        if consensus29:
+            m["operation_score"] = h.score + delta + m.get("focus_bonus", 0)
         if enabled:
             m["learned_delta"] = max(-3.0, min(3.0, dot(rank_delta.features(m), weights)))
             delta += m["learned_delta"] + m.get("family_bonus", 0)
@@ -190,8 +195,12 @@ def combine(
             delta += m.get("operation_bonus", 0)
         m["joint_adjustment"] = delta
         h.score += delta
+    if consensus29:
+        consensus.arbitrate(pool)
     pool.sort(key=lambda h: -h.score)
     size = min(10 if dispatch28 else 5, len(pool)) if len(pool) > 1 and pool[0].score - pool[1].score < 0.85 else 0
+    if consensus29:
+        size = consensus.budget(pool)
     hits[:] = pool + [h for h in hits if "pool_rank" not in h.metadata]
     for i, h in enumerate(hits, 1):
         h.rank = i

@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from . import (
     api_intent,
     cli_index,
+    consensus,
     contrast,
     cross,
     definitions,
@@ -110,11 +111,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    dispatch28 = fused == "dispatch28"
+    consensus29 = fused == "consensus29"
+    dispatch28 = consensus29 or fused == "dispatch28"
     operation_hits: list[SearchResult] = []
     rescue27 = fused == "rescue27"
     focus26 = rescue27 or fused == "focus26"
-    prepared = focus26 or fused == "cached25"
+    prepared = consensus29 or focus26 or fused == "cached25"
     focused_hits: list[SearchResult] = []
     delta25 = dispatch28 or prepared or fused == "delta25"
     precise = delta25 or fused == "purpose24"
@@ -180,6 +182,10 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         if dispatch28:
                             operation_hits = dispatch.expand(db, key, query)
                             groups.append(operation_hits)
+                        if consensus29:
+                            groups.append(consensus.related(db, key, query))
+                            focused_hits = operation_match.retrieve(db, key, query)
+                            groups.append(focused_hits)
                         if focus26:
                             focused_hits = (operation_match.retrieve if rescue27 else focus.retrieve)(db, key, query)
                             groups.append(focused_hits)
@@ -409,6 +415,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         focus26=focus26,
                         rescue27=rescue27,
                         dispatch28=dispatch28,
+                        consensus29=consensus29,
                     )
                     if hybrid22
                     else listwise.rank(
@@ -469,12 +476,12 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
 
 
 def serve(port: int, archive: Path | None, external_port: int | None) -> None:
-    if archive and os.getenv("KWR_FUSED") in ("focus26", "rescue27", "cached25") and archive.is_file():
+    if archive and os.getenv("KWR_FUSED") in ("focus26", "rescue27", "cached25", "consensus29") and archive.is_file():
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") == "rescue27":
+            if os.getenv("KWR_FUSED") in ("rescue27", "consensus29"):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
     tool = {
