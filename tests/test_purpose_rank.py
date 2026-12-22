@@ -50,3 +50,27 @@ class PurposeTest(unittest.TestCase):
                 db.commit()
             with closing(Archive(p, read_only=True)) as archive:
                 self.assertIsNone(title_index.lookup(archive, routing.GIT[:-4], {"branch"}))
+
+    def test_closed_wal_and_failed_build(self):
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp) / "db"
+            destination = p.with_name("db.titles")
+            Archive(p).close()
+            wal = Path(str(p) + "-wal")
+            wal.write_bytes(b"pending")
+            with self.assertRaises(ValueError):
+                title_index.build(p, destination)
+            self.assertFalse(destination.exists())
+            wal.unlink()
+            title_index.build(p, destination)
+            with closing(Archive(p, read_only=True)) as archive:
+                self.assertEqual(title_index.lookup(archive, "https://git-scm.com/docs/", {"branch"}), [])
+            with self.assertRaises(FileExistsError):
+                title_index.build(p, destination)
+
+    def test_remove_local_dependency(self):
+        self.assertEqual(
+            rank.indirect("cargo", "Cargoで公開した版への依存関係を削除して、依存から外したい"),
+            routing.CARGO + "remove",
+        )
+        self.assertNotEqual(rank.indirect("cargo", "Cargoで公開した版を依存から外したい"), routing.CARGO + "yank")

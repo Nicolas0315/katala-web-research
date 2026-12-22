@@ -74,14 +74,17 @@ def indirect(key: str, q: str) -> str:
         q,
     ):
         return ""
+    explicit = routing.deletion(key, q)
+    if explicit:
+        return explicit
     if (
         key == "cargo"
         and re.search("公開|配布", q)
         and re.search("バージョン|版|リリース", q)
-        and re.search("使われないよう|選ばれないよう|利用されないよう|新規.*防ぎ|依存.*外したい", q)
+        and re.search("使われないよう|選ばれないよう|利用されないよう|新規.*防ぎ", q)
     ):
         return routing.CARGO + "yank"
-    return routing.deletion(key, q)
+    return ""
 
 
 @lru_cache(maxsize=24000)

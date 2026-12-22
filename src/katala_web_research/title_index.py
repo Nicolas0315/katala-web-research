@@ -1,20 +1,35 @@
 """Build an optional local title posting index outside the request path."""
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .archive import Archive
 from .section_terms import generation
 
 
 def build(archive: Path, destination: Path) -> None:
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        staging = Path(tmp) / "index"
+        _build(archive, staging)
+        os.link(staging, destination)
+
+
+def _pending(archive: Path) -> bool:
+    try:
+        return Path(str(archive) + "-wal").stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
+def _build(archive: Path, destination: Path) -> None:
     from .japanese import PRODUCTS, _postings
 
     archive = archive.resolve()
-    wal = Path(str(archive) + "-wal")
-    if wal.exists():
+    if _pending(archive):
         raise ValueError("Use a closed archive snapshot")
     key = generation(archive)
     destination.touch(exist_ok=False)
@@ -36,7 +51,7 @@ def build(archive: Path, destination: Path) -> None:
                 ((prefix, k, json.dumps([offset + i for i in ids])) for k, ids in _postings(prefix, rows).items()),
             )
             offset += len(rows)
-        if wal.exists() or generation(archive) != key:
+        if _pending(archive) or generation(archive) != key:
             raise ValueError("Archive changed")
         index.execute("INSERT INTO version VALUES(?)", (json.dumps(key),))
         index.commit()
@@ -45,7 +60,7 @@ def build(archive: Path, destination: Path) -> None:
 def lookup(db: Archive, prefix: str, keys: set[str]) -> list[tuple[str, str]] | None:
     archive = db.path.resolve()
     path = archive.with_name(archive.name + ".titles")
-    if db.conn.in_transaction or not path.is_file() or Path(str(archive) + "-wal").exists():
+    if db.conn.in_transaction or not path.is_file() or _pending(archive):
         return None
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as index:
