@@ -59,9 +59,29 @@ def data_operation(query):
     )
 
 
+SYSTEM = re.compile(
+    "ブロック入出力|ファイルシステム|カーネル|割り込み要求|デバイスドライバ|ページキャッシュ|ネットワーク名前空間|仮想ファイルシステム|割り込みハンドラ|ブロックデバイス"
+)
+MANUAL = re.compile(
+    "組み込み開発|マイコン|マイクロコントローラ|ベアメタル|リンカ|リンク時|コンパイラ|コンパイル|コンパイル対象|警告を|警告の|ドキュメント生成|文書生成|クレート|ビルド対象|最適化レベル|ターゲット指定|未定義動作|安全でない|非安全|生ポインタ|メモリ配置|文書コメント"
+)
+
+
+def system_operation(query):
+    query = parallel_terms.positive(query)
+    return bool(
+        SYSTEM.search(query) and not re.search("Rust|クレート|トレイト|借用|ライフタイム|マイコン", query, re.I)
+    )
+
+
 def matches(query):
     query = parallel_terms.positive(query)
-    return bool(not data_operation(query) and SIGNAL.search(query) and not examples.OTHER.search(query))
+    return bool(
+        not system_operation(query)
+        and not data_operation(query)
+        and (SIGNAL.search(query) or MANUAL.search(query))
+        and not examples.OTHER.search(query)
+    )
 
 
 def eligible(archive, query):
@@ -104,7 +124,7 @@ def find(archive, query):
 def combine(query, primary, extra):
     if not extra:
         return primary
-    if data_operation(query):
+    if data_operation(query) or system_operation(query):
         return primary
     style = examples.kind(query)
     if not style and re.search(
@@ -116,10 +136,13 @@ def combine(query, primary, extra):
         style = "reference"
     if (
         not rust
+        and not MANUAL.search(query)
         and not examples.LANGUAGE.search(query)
         and not re.search("文法|言語仕様|構文|リテラル|共用体|列挙子", query)
     ):
         return primary
+    if not style and MANUAL.search(query):
+        style = "lesson"
     if not style and not rust:
         return primary
     if not style:
@@ -170,19 +193,25 @@ def rerank(archive, hits, semantic):
     """Fuse independent passage rankings, retrieving only local rows by URL."""
     if not semantic:
         return hits
-    scores = {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
     rows = {h.url: h for h in hits}
     path = archive.with_name(archive.name + ".sections")
     entries = [
         (url, entry)
-        for url, entry in list(semantic.items())[:48]
+        for url, entry in list(semantic.items())[:64]
         if url.startswith(examples.ROOT)
         and isinstance(entry, list)
         and len(entry) in (3, 4)
         and entry[1] in FAMILIES
         and isinstance(entry[2], int)
     ]
-    native = native_sections.request(path, resolve=[[url, e[1], e[2]] for url, e in entries])
+    native = native_sections.request(
+        path, lexical=[h.url for h in hits], resolve=[[url, e[1], e[2]] for url, e in entries]
+    )
+    order = None
+    if isinstance(native, dict):
+        order = native["order"]
+        native = native["rows"]
+    scores = {} if order is not None else {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
     if native is None:
         native = []
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
@@ -198,8 +227,11 @@ def rerank(archive, hits, semantic):
     for i, title, body in native:
         url, entry = entries[i]
         rows[url] = SearchResult(title, url, body, source="section-" + entry[1], score=entry[0])
-        scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+        if order is None:
+            scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
         rows[url].metadata["semantic_position"] = i + 1
         if len(entry) == 4 and isinstance(entry[3], int) and 1 <= entry[3] <= 8:
             rows[url].metadata["passage_rank"] = entry[3]
+    if order is not None:
+        return [rows[url] for url in order]
     return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)
