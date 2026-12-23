@@ -1,12 +1,14 @@
 """Local Japanese Rust By Example retrieval, restricted to programming questions."""
 
 import math
+import os
 import re
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
 from functools import lru_cache
 
+from . import parallel_terms
 from .models import SearchResult
 
 PREFIX = "https://doc.rust-lang.org/rust-by-example/ja/"
@@ -242,6 +244,7 @@ def _load(path, stamp):
     rows = []
     postings = defaultdict(list)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        learned = parallel_terms.load(path.with_suffix(".parallel.json"))
         terms = corpus_terms(db) | bilingual(db)
         for url, title, body in db.execute(
             "SELECT url,title,content FROM pages WHERE url LIKE ? ORDER BY url", (ROOT + "%",)
@@ -262,6 +265,11 @@ def _load(path, stamp):
                 labels += " " + " ".join(
                     d.get(t, "") for d in ((GLOSSARY, terms) if url.startswith(PREFIX) else (GLOSSARY, TERMS, terms))
                 )
+            # A parent directory describes many siblings. Only project learned
+            # associations from the chapter itself, preserving curated labels.
+            for t in re.findall("[a-z]+", slug.rsplit("/", 1)[-1].lower().removesuffix(".html")):
+                if t not in GLOSSARY and t not in TERMS and t not in terms:
+                    labels += " " + learned.get(t, "")
             head = set(words(title + " " + labels))
             intro = set(words(body[:350]))
             for token in head | intro | set(words(body)):
@@ -281,7 +289,12 @@ def index(archive):
             return _load.__wrapped__(path, None)
     except FileNotFoundError:
         pass
-    return _load(path, (s.st_ino, s.st_size, s.st_mtime_ns))
+    try:
+        data = path.with_suffix(".parallel.json").stat()
+        stamp = (data.st_ino, data.st_size, data.st_mtime_ns)
+    except FileNotFoundError:
+        stamp = None
+    return _load(path, (s.st_ino, s.st_size, s.st_mtime_ns, stamp))
 
 
 # Project Japanese concepts onto English identifiers in headings and paths.
@@ -325,6 +338,22 @@ TOPICS = {
 
 # A concept must include both the subject and a disambiguating operation.
 FACETS = {
+    "unsafe": ("デッドロック|メモリリーク", "安全性|危険|言語仕様"),
+    "abi": ("静的変数|シンボル", "オブジェクトファイル|リンク時"),
+    "special": ("コンパイラ", "特別扱い|特別な型"),
+    "statements": ("セミコロン", "省略|省け|末尾"),
+    "allocation": ("ヒープ", "確保|寿命|割り当て"),
+    "enum": ("列挙型", "種類|データを持|異なる値"),
+    "tuples": ("異なる型|複数の型", "一度に返|ひとまとめ|まとめて返"),
+    "guard": ("パターン", "条件を加|追加条件|条件付き分岐"),
+    "return": ("ループ", "結果を受け|値を返|値を受け"),
+    "bounds": ("ジェネリック", "参照.*期間|ライフタイム.*制約"),
+    "raw": ("予約語", "名前|識別子"),
+    "result": ("成功", "失敗.*返|失敗.*区別|エラー.*区別"),
+    "alias": ("エラー型|戻り値", "別名|エイリアス"),
+    "diverging": ("関数", "戻らない|返らない"),
+    "declare": ("変数", "宣言.*初期化|初期化.*遅"),
+    "units": ("単位", "コンパイル時|型安全"),
     "variables": ("変数", "再代入|可変性|ローカル"),
     "procedural": ("手続き型マクロ|手続きマクロ", "定義|作成|実装"),
     "grammar": ("構文規則|文法規則", "一覧|まとめ"),
@@ -341,13 +370,21 @@ FACETS = {
 }
 
 
+# Evaluation switch read once per process to keep cached postings consistent.
+if os.getenv("KWR_NO_MANUAL_HINTS") == "1":
+    FACETS, TOPICS, GLOSSARY, TERMS = {}, {}, {}, {}
+
+
 def facets(query):
+    query = parallel_terms.positive(query)
     return {k: 3 for k, (subject, action) in FACETS.items() if re.search(subject, query) and re.search(action, query)}
 
 
 def concepts(query):
+    query = parallel_terms.positive(query)
     if re.search(
-        "ブラウザ|コンテナ|カーネル|ドライバ|数値配列|暗号|動画|アニメーション|フォーム|イベント|スタイル|多項式", query
+        "ブラウザ|コンテナ|カーネル|ドライバ|数値配列|メモリ.*マップ.*配列|暗号|動画|アニメーション|フォーム|イベント|スタイル|多項式",
+        query,
     ):
         return {}
     found = facets(query)
@@ -363,7 +400,7 @@ def concepts(query):
 
 def kind(query):
     """Identify requested documentation style without relying on product names."""
-    if "未定義動作" in query:
+    if "未定義動作" in query or re.search("コンパイラ.*特別扱い", query):
         return "reference"
     if re.search("例外なく|例を除|例ではなく|例以外", query):
         return ""
@@ -379,6 +416,7 @@ def kind(query):
 
 
 def find(archive, query):
+    query = parallel_terms.positive(query)
     # A language reference chapter cannot resolve platform-specific syntax
     # or the contract of a particular standard library operation.
     if re.search("要素の属性|スタイルシート|ファイルシステム|分散ロック|生ポインタ|書式指定", query) and not re.search(
@@ -419,8 +457,13 @@ def find(archive, query):
                     continue
                 for j, weight in hits:
                     if weight >= 2.4 and rows[j][0].startswith(PREFIX):
-                        cues[j].add(term)
-        inferred = any(len(group) >= 2 for group in cues.values())
+                        cues[j].add((term, word))
+        inferred = any(
+            a != b and w not in v and v not in w and a not in b and b not in a
+            for group in cues.values()
+            for a, w in group
+            for b, v in group
+        )
     if not (
         inferred
         or implicit
