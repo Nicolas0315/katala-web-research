@@ -1,4 +1,5 @@
 [package]
+default-run = "kwr-rs"
 name = "katala-web-research-rust"
 version = "0.1.0"
 edition = "2024"
@@ -117,3 +118,7 @@ path = "rust/tests/report.rs"
 [[test]]
 name = "evaluation"
 path = "rust/tests/evaluation.rs"
+
+[[bin]]
+name = "kwr-local"
+path = "rust/src/local.rs"

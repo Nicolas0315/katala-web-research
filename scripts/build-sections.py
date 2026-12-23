@@ -1,6 +1,7 @@
 """Build an offline index beside an existing archive from paired Rust By Example trees."""
 
 import argparse
+import html
 import re
 import sqlite3
 from contextlib import closing
@@ -14,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("english", "japanese", "archive"):
         parser.add_argument(key, type=Path)
+    parser.add_argument("--reference", type=Path, help="Optional rustup html/reference tree")
     args = parser.parse_args()
     archive = args.archive.resolve()
     glossary = parallel_terms.load(archive.with_name(archive.name + ".parallel.json"))
@@ -53,6 +55,21 @@ def main():
                         sections.add(
                             db, "lesson", heading, examples.PREFIX + name.as_posix(), right + " / " + left, glossary
                         )
+            if args.reference:
+                for file in sorted(args.reference.rglob("*.html")):
+                    name = file.relative_to(args.reference).as_posix()
+                    if file.is_symlink() or "/" not in name or not re.fullmatch("[a-zA-Z0-9_/-]+[.]html", name):
+                        continue
+                    url = examples.ROOT + "reference/" + name
+                    if db.execute("SELECT 1 FROM reference WHERE url=?", (url,)).fetchone():
+                        continue
+                    raw = file.read_text(encoding="utf8")
+                    main = re.search(r"<main[^>]*>(.*?)</main>", raw, re.S)
+                    title = re.search("<title>(.*?)</title>", raw)
+                    if main and title:
+                        body = " ".join(html.unescape(re.sub("<[^>]*>", " ", main[1])).split())
+                        if len(body) >= 150:
+                            sections.add(db, "reference", html.unescape(title[1]), url, body[:2400], glossary)
             for family, sql in (
                 ("lesson", "SELECT count(*),count(distinct url) FROM lesson"),
                 ("reference", "SELECT count(*),count(distinct url) FROM reference"),

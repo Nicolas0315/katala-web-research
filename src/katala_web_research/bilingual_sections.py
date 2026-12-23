@@ -1,11 +1,12 @@
 """Local paragraph search with independent candidate budgets per documentation family."""
 
+import os
 import re
 import sqlite3
 from contextlib import closing
 from functools import lru_cache
 
-from . import examples, parallel_terms
+from . import examples, native_sections, parallel_terms
 from .models import SearchResult
 
 FAMILIES = ("lesson", "reference", "library")
@@ -59,9 +60,13 @@ def find(archive, query):
     if not path.is_file():
         return []
     lex = archive.with_name(archive.name + ".parallel.json")
-    keys = terms(query)
+    keys = set()
     if lex.is_file():
         keys.update(k for k, v in vocabulary(lex, lex.stat().st_mtime_ns).items() if any(w in query for w in v.split()))
+    native = native_sections.request(path, query=query, keys=sorted(keys))
+    if native is not None:
+        return [SearchResult(**row) for row in native]
+    keys.update(terms(query))
     if not keys:
         return []
     match = " OR ".join('"' + k + '"' for k in sorted(keys, key=lambda t: (-len(t), t))[:48])
@@ -96,6 +101,12 @@ def combine(query, primary, extra):
         return primary
     if not style:
         style = "library" if "/std/" in primary[0].url else "lesson"
+    if os.getenv("KWR_SECTION_BINARY"):
+        native = native_sections.request(
+            primary=[h.to_dict() for h in primary], extra=[h.to_dict() for h in extra], style=style, rust=rust
+        )
+        if native is not None:
+            return [SearchResult(**row) for row in native]
     targeted = [h for h in extra if h.source == "section-" + style]
     # Protect the two leaders. Promote supporting evidence for a weak specialist tail.
     slots = 2 if not rust else 4
@@ -109,3 +120,46 @@ def combine(query, primary, extra):
         if len(result) == 5:
             break
     return result
+
+
+def rerank(archive, hits, semantic):
+    """Fuse independent passage rankings, retrieving only local rows by URL."""
+    if not semantic:
+        return hits
+    scores = {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
+    rows = {h.url: h for h in hits}
+    path = archive.with_name(archive.name + ".sections")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for i, url in enumerate(sorted(semantic, key=semantic.get, reverse=True)[:12]):
+            if not url.startswith(examples.ROOT):
+                continue
+            if url not in rows:
+                if "/reference/" in url:
+                    family, sql = "reference", "SELECT title,body FROM reference WHERE rowid=?"
+                elif "/std/" in url:
+                    family, sql = "library", "SELECT title,body FROM library WHERE rowid=?"
+                else:
+                    family, sql = "lesson", "SELECT title,body FROM lesson WHERE rowid=?"
+                lookup = section_ids(path, path.stat().st_mtime_ns)
+                if (family, url) not in lookup:
+                    continue
+                row = db.execute(sql, (lookup[family, url],)).fetchone()
+                if not row:
+                    continue
+                rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=semantic[url])
+            scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+    return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)
+
+
+@lru_cache(maxsize=4)
+def section_ids(path, stamp):
+    ids = {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for family, sql in (
+            ("reference", "SELECT rowid,url FROM reference"),
+            ("library", "SELECT rowid,url FROM library"),
+            ("lesson", "SELECT rowid,url FROM lesson"),
+        ):
+            for rid, url in db.execute(sql):
+                ids.setdefault((family, url), rid)
+    return ids
