@@ -5,11 +5,21 @@ import json
 import os
 import subprocess
 import threading
+import time
 from contextlib import suppress
 
 _lock = threading.RLock()
 _child = None
 _key = None
+_stats = threading.local()
+
+
+def reset_metrics():
+    _stats.values = {"native_json_ms": 0.0, "native_roundtrip_ms": 0.0}
+
+
+def metrics():
+    return getattr(_stats, "values", {})
 
 
 @atexit.register
@@ -56,9 +66,17 @@ def _request(path, payload):
                 _key = key
         if not _child:
             return None
-        _child.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+        start = time.perf_counter()
+        encoded = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        sent = time.perf_counter()
+        _child.stdin.write(encoded)
         _child.stdin.flush()
         line = _child.stdout.readline()
         if not line:
             raise OSError("Section worker stopped")
-        return json.loads(line)
+        received = time.perf_counter()
+        answer = json.loads(line)
+        if values := metrics():
+            values["native_json_ms"] += 1000 * ((sent - start) + (time.perf_counter() - received))
+            values["native_roundtrip_ms"] += 1000 * (received - sent)
+        return answer

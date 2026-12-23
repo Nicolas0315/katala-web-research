@@ -129,7 +129,14 @@ def combine(query, primary, extra):
         candidates = primary + extra
 
         def compact(index, h):
-            return dict(index=index, url=h.url, title=h.title, source=h.source, pair=h.metadata.get("passage_rank"))
+            return dict(
+                index=index,
+                url=h.url,
+                title=h.title,
+                source=h.source,
+                pair=h.metadata.get("passage_rank"),
+                semantic=h.metadata.get("semantic_position"),
+            )
 
         native = native_sections.request(
             query=query,
@@ -166,23 +173,33 @@ def rerank(archive, hits, semantic):
     scores = {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
     rows = {h.url: h for h in hits}
     path = archive.with_name(archive.name + ".sections")
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        statements = {
-            "reference": "SELECT title,body FROM reference WHERE rowid=? AND url=?",
-            "lesson": "SELECT title,body FROM lesson WHERE rowid=? AND url=?",
-            "library": "SELECT title,body FROM library WHERE rowid=? AND url=?",
-        }
-        for i, (url, entry) in enumerate(list(semantic.items())[:48]):
-            if not url.startswith(examples.ROOT) or not isinstance(entry, list) or len(entry) not in (3, 4):
-                continue
-            score, family, rid = entry[:3]
-            if family not in statements or not isinstance(rid, int):
-                continue
-            row = db.execute(statements[family], (rid, url)).fetchone()
-            if not row:
-                continue
-            rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=score)
-            scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
-            if len(entry) == 4 and isinstance(entry[3], int) and 1 <= entry[3] <= 8:
-                rows[url].metadata["passage_rank"] = entry[3]
+    entries = [
+        (url, entry)
+        for url, entry in list(semantic.items())[:48]
+        if url.startswith(examples.ROOT)
+        and isinstance(entry, list)
+        and len(entry) in (3, 4)
+        and entry[1] in FAMILIES
+        and isinstance(entry[2], int)
+    ]
+    native = native_sections.request(path, resolve=[[url, e[1], e[2]] for url, e in entries])
+    if native is None:
+        native = []
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            statements = {
+                "reference": "SELECT title,body FROM reference WHERE rowid=? AND url=?",
+                "lesson": "SELECT title,body FROM lesson WHERE rowid=? AND url=?",
+                "library": "SELECT title,body FROM library WHERE rowid=? AND url=?",
+            }
+            for i, (url, entry) in enumerate(entries):
+                row = db.execute(statements[entry[1]], (entry[2], url)).fetchone()
+                if row:
+                    native.append((i, *row))
+    for i, title, body in native:
+        url, entry = entries[i]
+        rows[url] = SearchResult(title, url, body, source="section-" + entry[1], score=entry[0])
+        scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+        rows[url].metadata["semantic_position"] = i + 1
+        if len(entry) == 4 and isinstance(entry[3], int) and 1 <= entry[3] <= 8:
+            rows[url].metadata["passage_rank"] = entry[3]
     return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)
