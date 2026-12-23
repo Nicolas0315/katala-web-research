@@ -113,9 +113,12 @@ def paired_prefix(model, queries, groups, hints, preliminary, native, summaries,
 class Pipeline:
     def __init__(self, root, encoder, cross, screen=None, *, adaptive=False, japanese=None):
         self.sections = None
+        texts = None
         if (root / "sections.npz").is_file():
             with np.load(root / "sections.npz", allow_pickle=False) as data:
                 if {"ids", "families"} <= set(data.files):
+                    if "passages" in data.files:
+                        texts = data["passages"].tolist()
                     self.sections = (
                         data["vectors"],
                         data["urls"].tolist(),
@@ -221,6 +224,22 @@ class Pipeline:
                 self.screen.width = 4
             self.screen_weight = 1.0
 
+        self.passage_tokens = [self.screen.tokens(t)[:96] for t in texts] if self.screen and texts else None
+
+    def score_passages(self, query, choices):
+        """Use a fixed shape so neighboring clients cannot change pair scores."""
+        import mlx.core as mx
+
+        if not self.passage_tokens or not choices:
+            return {}
+        docs = [self.passage_tokens[j] for j in choices]
+        batch = self.screen.batch([query], [docs], 96, capacity=8)
+        scores = np.asarray(self.screen.inference(mx.array(batch)))[: len(docs)]
+        if not np.isfinite(scores).all():
+            return {}
+        order = np.argsort(-scores, kind="stable")
+        return {choices[j]: rank for rank, j in enumerate(order, 1)}
+
     def infer(self, requests, audit=None):
         embeddings = self.encoder.queries([r.query for r in requests])
         if self.selector is None:
@@ -237,17 +256,39 @@ class Pipeline:
                 results[i] = result
             if self.sections is not None:
                 vectors, urls, families, ids = self.sections
-                for i, scores in zip(active, embeddings[active] @ vectors.T, strict=True):
+                from katala_web_research import bilingual_sections, examples, parallel_terms
+
+                selected = [
+                    i
+                    for i in active
+                    if requests[i].host in ("auto", "doc.rust-lang.org")
+                    and bilingual_sections.matches(requests[i].query)
+                ]
+                for i, scores in zip(selected, embeddings[selected] @ vectors.T, strict=True):
                     semantic = {}
                     counts = {}
+                    shortlist = []
                     for j in np.argsort(-scores, kind="stable"):
                         family = families[j]
                         if counts.get(family, 0) >= 16 or urls[j] in semantic:
                             continue
                         counts[family] = counts.get(family, 0) + 1
-                        semantic.setdefault(urls[j], [float(scores[j]), families[j], ids[j]])
+                        semantic[urls[j]] = [float(scores[j]), family, ids[j]]
+                        if counts[family] <= {"lesson": 4, "reference": 3, "library": 1}[family]:
+                            shortlist.append(j)
                         if len(semantic) == 48:
                             break
+                    query = parallel_terms.positive(requests[i].query)
+                    if (
+                        examples.LANGUAGE.search(query)
+                        or examples.kind(query)
+                        or any("doc.rust-lang.org/" in h["url"] for h in results[i]["hits"][:2])
+                    ):
+                        ranks = self.score_passages(query, shortlist)
+                        for j, rank in ranks.items():
+                            semantic[urls[j]].append(rank)
+                        if audit and audit[i]:
+                            results[i]["section_pairs"] = [urls[j] for j in ranks]
                     results[i]["semantic"] = semantic
         return results
 

@@ -107,13 +107,40 @@ fn intent(q: &str, fallback: &str) -> &'static str {
     }
 }
 
+static SIDE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("したいが|したいけれど|したい。ただし").unwrap());
+static COPY: LazyLock<Regex> = LazyLock::new(|| Regex::new("複製せずに?|コピーせずに?").unwrap());
+static EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("ではなく|じゃなく|する代わりに|せずに?|しないで|を除いて|を使わずに?|を除く")
+        .unwrap()
+});
+static REJECT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("しない(?:で|$|よう)|(?:不要|禁止|以外)(?:です)?[。！]?$").unwrap()
+});
+static PRACTICE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("使って|使い方|使いたい|実装したい|書きたい|してみたい|動かしたい|やり方|作りたい|受け取りたい|渡したい|取り出したい").unwrap()
+});
+fn positive(q: &str) -> String {
+    let main = SIDE.split(q).next().unwrap_or_default();
+    let clean = COPY.replace_all(main, " ");
+    let last = EXCLUDE.split(&clean).last().unwrap_or_default();
+    if REJECT.is_match(last) {
+        String::new()
+    } else {
+        last.to_string()
+    }
+}
+
 // Compare all admitted passages and original candidates before the final top-five cut.
 fn rank(m: &Value) -> Result<Value> {
     let query = m["query"].as_str().ok_or("missing query")?;
+    let goal = positive(query);
+    let query = goal.as_str();
     let style = intent(query, m["style"].as_str().unwrap_or_default());
     let target = format!("section-{style}");
     let primary = m["primary"].as_array().ok_or("missing primary")?;
     let extra = m["extra"].as_array().ok_or("missing extra")?;
+    let practice = style == "lesson" && (PRACTICE.is_match(query) || EXAMPLE.is_match(query));
     let strong = SPEC.is_match(query) || LIB.is_match(query) || EXAMPLE.is_match(query);
     let mut scored: Vec<(f64, Value)> = Vec::new();
     let tokens = terms(query);
@@ -131,7 +158,20 @@ fn rank(m: &Value) -> Result<Value> {
         } else {
             0.0
         };
-        let score = prior + 0.78 / (1.0 + i as f64 * 0.18) + 0.05 * overlap.min(8) as f64;
+        let cross = match h["pair"].as_u64() {
+            Some(1) => 0.46,
+            Some(2) => 0.25,
+            Some(3) => 0.12,
+            _ => 0.0,
+        };
+        let cross = if !matches {
+            0.0
+        } else if style == "reference" || !strong {
+            cross * 0.12
+        } else {
+            cross
+        };
+        let score = prior + cross + 0.78 / (1.0 + i as f64 * 0.18) + 0.05 * overlap.min(8) as f64;
         scored.push((score, h.clone()));
     }
     for (i, h) in primary.iter().enumerate() {
@@ -142,7 +182,9 @@ fn rank(m: &Value) -> Result<Value> {
             _ => "/rust-by-example/",
         };
         let supported = url.starts_with("https://doc.rust-lang.org/") && url.contains(scope);
-        let prior = if supported {
+        let prior = if practice && supported {
+            2.65
+        } else if supported {
             2.55
         } else if url.starts_with("https://doc.rust-lang.org/rust-by-example/") && !strong {
             2.1
@@ -165,6 +207,9 @@ fn rank(m: &Value) -> Result<Value> {
             .take(5)
             .enumerate()
             .map(|(i, (_, mut h))| {
+                if m["indices"] == true {
+                    return h["index"].clone();
+                }
                 h["rank"] = json!(i + 1);
                 h
             })
@@ -276,6 +321,20 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scope_of_exclusions() {
+        assert_eq!(positive("保存ではなく読み込みたい"), "読み込みたい");
+        assert_eq!(
+            positive("コピーせずに所有権を渡したい"),
+            " 所有権を渡したい"
+        );
+        assert_eq!(positive("削除しない"), "");
+    }
+    #[test]
+    fn compact_results_use_input_indices() {
+        let r=rank(&json!({"indices":true,"query":"実例で確認","style":"lesson","primary":[],"extra":[{"url":"a","source":"section-lesson","index":0},{"url":"b","source":"section-lesson","index":1,"pair":1}]})).unwrap();
+        assert_eq!(r, json!([1, 0]));
+    }
     #[test]
     fn classified_intent() {
         assert_eq!(intent("構文の規則を知りたい", ""), "reference");

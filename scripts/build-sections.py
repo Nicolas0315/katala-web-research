@@ -16,6 +16,7 @@ def main():
     for key in ("english", "japanese", "archive"):
         parser.add_argument(key, type=Path)
     parser.add_argument("--reference", type=Path, help="Optional rustup html/reference tree")
+    parser.add_argument("--rust-html", type=Path, help="Optional rustup HTML root for rustdoc and embedded-book")
     args = parser.parse_args()
     archive = args.archive.resolve()
     glossary = parallel_terms.load(archive.with_name(archive.name + ".parallel.json"))
@@ -70,6 +71,28 @@ def main():
                         body = " ".join(html.unescape(re.sub("<[^>]*>", " ", main[1])).split())
                         if len(body) >= 150:
                             sections.add(db, "reference", html.unescape(title[1]), url, body[:2400], glossary)
+            if args.rust_html:
+                for group in ("rustdoc", "embedded-book"):
+                    base = args.rust_html / group
+                    if not base.is_dir() or base.is_symlink():
+                        raise ValueError("Missing rustup documentation tree")
+                    for file in sorted(base.rglob("*.html")):
+                        name = file.relative_to(args.rust_html).as_posix()
+                        if (
+                            file.is_symlink()
+                            or not re.fullmatch("[a-zA-Z0-9_/-]+[.]html", name)
+                            or file.stem in {"index", "print", "404", "toc", "deprecated-features", "unstable-features"}
+                        ):
+                            continue
+                        raw = file.read_text(encoding="utf8")
+                        main = re.search(r"<main[^>]*>(.*?)</main>", raw, re.S)
+                        title = re.search("<title>(.*?)</title>", raw)
+                        if main and title:
+                            body = " ".join(html.unescape(re.sub("<[^>]+>", " ", main[1])).split())
+                            if len(body) >= 150:
+                                sections.add(
+                                    db, "lesson", html.unescape(title[1]), examples.ROOT + name, body[:2400], glossary
+                                )
             for family, sql in (
                 ("lesson", "SELECT count(*),count(distinct url) FROM lesson"),
                 ("reference", "SELECT count(*),count(distinct url) FROM reference"),
