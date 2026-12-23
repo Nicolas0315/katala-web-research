@@ -411,14 +411,16 @@ def find(archive, query):
             return []
         rows, postings = index(archive)
         cues = defaultdict(set)
-        for word in set(words(query)):
-            hits = postings.get(word, ())
-            if len(hits) > 6 or len(word) < 3:
-                continue
-            for j, weight in hits:
-                if weight >= 2.4 and rows[j][0].startswith(PREFIX):
-                    cues[j].add(word)
-        inferred = any(sum(not any(w != v and w in v for v in group) for w in group) >= 2 for group in cues.values())
+        # Overlapping windows within one source term represent a single cue.
+        for term in set(re.findall("[一-龥々ァ-ヶー]{3,}", query)):
+            for word in set(words(term)):
+                hits = postings.get(word, ())
+                if len(hits) > 6 or len(word) < 3:
+                    continue
+                for j, weight in hits:
+                    if weight >= 2.4 and rows[j][0].startswith(PREFIX):
+                        cues[j].add(term)
+        inferred = any(len(group) >= 2 for group in cues.values())
     if not (
         inferred
         or implicit

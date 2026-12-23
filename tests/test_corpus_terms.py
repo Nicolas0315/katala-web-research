@@ -27,3 +27,13 @@ class CorpusTests(unittest.TestCase):
         self.assertFalse(page_context.resource("コンテナで実行中のモデルを停止する"))
         self.assertFalse(page_context.resource("ファイルの部品表を確認"))
         self.assertTrue(page_context.resource("データ型のアラインメントを調べる").endswith("dtype.alignment.html"))
+
+    def test_one_long_word_is_not_independent_evidence(self):
+        from unittest.mock import patch
+
+        term = "エラーハンドリング"
+        rows = [(examples.PREFIX + "error.html", term, term)]
+        postings = {w: [(0, 2.4)] for w in examples.words(term + " リカバリー")}
+        with patch.object(examples, "index", return_value=(rows, postings)):
+            self.assertFalse(examples.find(None, term + "について知りたい"))
+            self.assertTrue(examples.find(None, term + "とリカバリーについて知りたい"))
