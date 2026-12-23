@@ -149,9 +149,14 @@ def _search(query, port, archive, external_port, timing):
 
             before = time.perf_counter()
             try:
-                guides = find(archive, query)
+                request = examples.kind(query)
+                guides = [] if request == "library" else find(archive, query)
                 lessons = examples.find(archive, query)
-                if lessons and re.search("例から|例を|例で|実装例", query):
+                if lessons and (
+                    request == "lesson"
+                    or (not request and examples.concepts(query))
+                    or (request == "reference" and lessons[0].source == "rust-reference")
+                ):
                     guides = examples.merge(lessons, guides)
                 else:
                     guides = examples.merge(guides, lessons)

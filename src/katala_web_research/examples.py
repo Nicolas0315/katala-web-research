@@ -21,6 +21,45 @@ OTHER = re.compile(
 
 # Translate stable source and chapter identifiers into Japanese search terms.
 GLOSSARY = {
+    "print": "整形 表示 標準出力 出力 書式",
+    "fmt": "書式 指定 桁揃え",
+    "display": "表示 書式 独自",
+    "comment": "コメント 注釈",
+    "structs": "構造体 フィールド",
+    "like": "整数 明示的 割り当て",
+    "constants": "定数 静的",
+    "bindings": "束縛",
+    "shadow": "隠蔽 シャドーイング 再宣言",
+    "declare": "宣言 初期化",
+    "inference": "型推論",
+    "from": "型変換 変換元",
+    "into": "型変換 変換先",
+    "try": "失敗 変換",
+    "for": "繰り返し 範囲 反復",
+    "while": "条件 繰り返し ループ",
+    "let": "束縛 条件分岐",
+    "guard": "ガード 条件",
+    "methods": "メソッド 関連関数",
+    "capture": "捕捉 キャプチャ",
+    "input": "引数 入力",
+    "output": "戻り値 出力",
+    "visibility": "公開 可視性",
+    "use": "別名 インポート",
+    "super": "親 モジュール",
+    "derive": "自動 導出 実装",
+    "borrow": "借用 参照",
+    "move": "移動 所有権",
+    "clone": "複製 コピー",
+    "drop": "破棄 解放",
+    "vector": "可変長 ベクタ",
+    "hashmap": "キー 値 連想配列",
+    "hashset": "集合 重複",
+    "option": "欠損 値の有無",
+    "channel": "通信 送信 受信",
+    "read": "読み込み",
+    "open": "開く 読み込み",
+    "unit": "単体テスト",
+    "integration": "結合テスト 統合テスト",
     "alias": "型名 別名 型エイリアス",
     "cargo": "依存関係 パッケージ テスト ツール",
     "scope": "資源 解放 借用 スコープ",
@@ -92,6 +131,19 @@ ROOT = "https://doc.rust-lang.org/"
 API = re.compile("手続き.*マクロ|トークン|字句|区切り記号|識別子|句読点|ソース.*位置")
 SPEC = re.compile("規則|文法|仕様|構文|定義を確認|禁止|予約語|キーワード|未定義動作|コンパイル時|可視性|暗黙|省略規則")
 TERMS = {
+    "behavior": "動作 振る舞い",
+    "ambiguity": "曖昧 一意",
+    "items": "項目 宣言",
+    "expressions": "式 評価 順序",
+    "operators": "演算子 優先順位",
+    "special": "特別 特殊",
+    "test": "テスト",
+    "input": "入力 符号化",
+    "abi": "呼び出し規約",
+    "model": "モデル",
+    "memory": "メモリ",
+    "runtime": "実行時",
+    "representation": "表現",
     "bounds": "境界 型引数 ライフタイム 制約",
     "source": "ソースファイル ルート モジュール",
     "compilation": "コンパイル コンパイル時",
@@ -127,7 +179,6 @@ TERMS = {
     "procedural": "手続き",
     "macros": "マクロ 拡張 呼び出し 種類",
     "assembly": "アセンブリ",
-    "expressions": "式の評価",
     "patterns": "パターン",
     "paths": "パス 名前解決",
     "tokens": "字句 トークン",
@@ -217,6 +268,78 @@ def index(archive):
     return _load(path, (s.st_ino, s.st_size, s.st_mtime_ns))
 
 
+# Project Japanese concepts onto English identifiers in headings and paths.
+# Terms can support multiple chapters. Require independent cues for implicit routing.
+TOPICS = {
+    "memory": "メモリ 記憶域 バイト 未初期化",
+    "model": "モデル 扱われ",
+    "undefined": "未定義 動作 挙動",
+    "expressions": "式 演算子 優先順位 評価順",
+    "visibility": "公開 可視 モジュール 親",
+    "privacy": "非公開 公開範囲 限定",
+    "panic": "パニック 巻き戻し 中断",
+    "types": "言語仕様 型 分類 型体系",
+    "crates": "コンパイル単位 クレート モジュール",
+    "crate": "属性 出力形式 ライブラリ バイナリ",
+    "conversion": "基本型 型変換 自作 変換",
+    "phantom": "型引数 型パラメータ 実行時 幽霊 値を持たない",
+    "wrap": "包み ラップ 独自",
+    "error": "エラー エラー型 失敗 通知 伝播 影響",
+    "hashset": "集合 ハッシュ 重複",
+    "integration": "公開機能 連携 結合 統合 テスト",
+    "fs": "ファイル操作 ディレクトリ 標準ライブラリ",
+    "let": "変数 パターン 一致",
+    "else": "早期 抜け 不一致",
+    "iter": "イテレータ 反復子 次の要素 順番",
+    "supertraits": "トレイト 前提 必須 別のトレイト",
+    "attribute": "属性 付け 用途",
+    "loop": "ループ 途中 終了",
+    "format": "書式 表示 文字列",
+    "closure": "クロージャ 捕捉 環境",
+    "clone": "複製 コピー 所有権",
+    "generics": "ジェネリック 汎用 型引数",
+    "borrow": "借用 参照 所有権",
+    "vector": "ベクタ 可変長 配列",
+    "enum": "列挙型 バリアント 選択肢",
+    "hashmap": "ハッシュ キー 連想配列",
+    "drop": "破棄 自動 解放",
+    "test": "テスト 検証 試験",
+}
+
+
+def concepts(query):
+    if re.search(
+        "ブラウザ|コンテナ|カーネル|ドライバ|数値配列|暗号|動画|アニメーション|フォーム|イベント|スタイル|多項式", query
+    ):
+        return {}
+    found = {}
+    for token, terms in TOPICS.items():
+        if token == "attribute" and "属性" not in query:
+            continue
+        matches = [w for w in terms.split() if w in query]
+        distinct = [w for w in matches if not any(w != v and w in v for v in matches)]
+        if len(distinct) >= 2:
+            found[token] = len(distinct)
+    return found
+
+
+def kind(query):
+    """Identify requested documentation style without relying on product names."""
+    if "未定義動作" in query:
+        return "reference"
+    if re.search("例外なく|例を除|例ではなく|例以外", query):
+        return ""
+    if re.search(
+        "例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例|例示|具体例|短いコード|見本|試しに", query
+    ):
+        return "lesson"
+    if re.search("標準ライブラリ|組み込み関数|標準の(?:関数|型|メソッド)|標準機能", query):
+        return "library"
+    if SPEC.search(query) or re.search("言語上|許され|許容|定められ|保証され|ソース.*空白|空白.*文字", query):
+        return "reference"
+    return ""
+
+
 def find(archive, query):
     # A language reference chapter cannot resolve platform-specific syntax
     # or the contract of a particular standard library operation.
@@ -224,21 +347,43 @@ def find(archive, query):
         "使用例|実装例|コード例|例で", query
     ):
         return []
+    request = kind(query)
+    implicit = (
+        concepts(query)
+        if not (LESSON.search(query) or re.search("独自.*条件|ジェネリック.*制約", query))
+        and request not in ("lesson", "reference")
+        else {}
+    )
+    if request == "reference" and re.search("未定義|言語仕様", query):
+        implicit = concepts(query)
+    if request == "library" and not implicit:
+        return []
     api = bool(API.search(query))
     spec = bool(
-        SPEC.search(query)
+        request == "reference"
         or re.search("ソース.*空白|空白.*文字", query)
         or re.search("メモリ.*安全|クレート.*リンク|構造体.*配置|型.*整列|リンク.*ライブラリ", query)
     )
-    if not (LANGUAGE.search(query) or api or spec) or OTHER.search(query):
+    if not (
+        implicit
+        or LANGUAGE.search(query)
+        or api
+        or spec
+        or (
+            request == "lesson"
+            and re.search(
+                "入出力|標準出力|処理|表示|出力|実行|ファイル|コード|引数|エラー|整数|分岐|計算|数値|繰り返", query
+            )
+        )
+    ) or OTHER.search(query):
         return []
-    example = bool(re.search("例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例", query))
+    example = request == "lesson"
     example = example or bool(LESSON.search(query) or re.search("独自.*条件|ジェネリック.*制約", query))
-    if not (example or api or spec) and re.search(
+    if not (example or api or spec or implicit) and re.search(
         "一覧|種類|使い分け|選べば|標準機能|標準の|トレイトオブジェクト", query
     ):
         return []
-    if not (example or api or spec) and not re.search(
+    if not (example or api or spec or implicit) and not re.search(
         "トレイト|タプル|クロージャ|マクロ|構造体|列挙型|型推論|パターンマッチ|型引数|ライフタイム|束縛|ジェネリック|コンパイル|スコープ|クレート|所有権|借用",
         query,
     ):
@@ -290,6 +435,13 @@ def find(archive, query):
                 scores[j] *= 1.6
         elif example:
             scores[j] *= 0.45
+    if implicit:
+        # Combine concept coverage with document evidence rather than a URL lookup.
+        for j, (url, _, _) in enumerate(rows):
+            tokens = set(re.findall("[a-z]+", url.rsplit("/", 1)[1].removesuffix(".html").lower()))
+            strength = sum(implicit.get(t, 0) for t in tokens)
+            if strength:
+                scores[j] += max(10, total) * (0.9 + 0.25 * strength + 0.35 / len(tokens))
     order = sorted(scores, key=lambda i: (-scores[i], i))[:5]
     if not order or scores[order[0]] < max(7, total * (0.48 if example else 0.85 if spec else 1.32)):
         return []
