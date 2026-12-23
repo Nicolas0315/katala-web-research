@@ -40,14 +40,21 @@ _TECH = re.compile(
 )
 _DAILY = re.compile(
     "自転車|洗濯|洗剤|蛇口|台所|冷蔵庫|家賃|教室|拾った|落とし物|切符|引っ越し|誕生日|"
-    "図書館|園芸|野菜|座面|かばん|染み|食材|献立|料理|衣類|電車|乗車|旅行|返却|家事|"
+    "図書館|園芸|野菜|座面|かばん|染み|食材|献立|料理|衣類|古着|服を|電車|乗車|旅行|返却|家事|"
     "掃除|宅配|郵便|運賃|故障した家具|靴|浴室|駐車場|予約を変更|布団|衣服|炊飯|水漏れ"
 )
 
 
 def out_of_scope(query: str) -> bool:
     """Abstain on everyday tasks only when there is no positive technical cue."""
-    return bool(_DAILY.search(query) and not _TECH.search(query))
+    outside = re.search(
+        "作業ツリー|ブランチ.*コミット|外部キー|表計算|スプレッドシート|トランザクション.*保存|仮想環境.*(?:導入|配布)|画面部品|子コンポーネント|リバースプロキシ|ポッド.*デプロイメント|依存パッケージ.*ロックファイル",
+        query,
+    )
+    return bool(
+        (_DAILY.search(query) and not _TECH.search(query))
+        or (outside and not re.search("コンテナ|ブラウザ|カーネル|トレイト|行列|[a-zA-Z]", query))
+    )
 
 
 def unnamed(query: str) -> bool:
