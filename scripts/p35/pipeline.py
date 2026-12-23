@@ -1,6 +1,7 @@
 """Score a shared microbatch, retaining per-question stages for optional diagnostics."""
 
 import json
+import os
 
 import lightgbm as lgb
 import numpy as np
@@ -95,6 +96,8 @@ def paired_prefix(model, queries, groups, hints, preliminary, native, summaries,
             leader = original.ids[np.argmax(prior)]
             estimate = g.x[:2, -5] + hints[i, :2] + adjustments(g.ids[:2], evidence) + weights[0] * native[i, :2]
             run = bool(leader != g.ids[0] or estimate[0] - estimate[1] < 3.0)
+            if os.getenv("KWR_SKIP_MULTILINGUAL") == "1":
+                run = False
         if used is not None:
             used.append(run)
         if run:
@@ -349,6 +352,8 @@ class Pipeline:
                     from paired_screen import comparisons
 
                     count = comparisons(decision, agreement[i], expanded=self.selector.views is not None)
+                    if self.selector.views is not None and os.getenv("KWR_ALLOW_THIRD") != "1":
+                        count = min(2, count)
                 if count:
                     active.append(i)
                     groups.append(Candidates(g.ids[:count], g.x[:count]))

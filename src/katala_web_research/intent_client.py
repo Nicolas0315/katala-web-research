@@ -32,6 +32,24 @@ _GOAL_END = re.compile(
 )
 
 
+_TECH = re.compile(
+    "配列|行列|関数|変数|メソッド|スレッド|カーネル|ドライバ|ソケット|コンテナ|イメージ|"
+    "ネットワーク|ビルド|ブラウザ|イベント|要素|ストリーム|メモリ|ファイル|ポインタ|反復子|"
+    "型の|型に|ベクトル|多項式|プロセス|デバイス|ボリューム|オブジェクト|符号化|ビット|"
+    "パケット|プログラム|サーバー|文字列|スタイル|ページ内|アプリ|端末|センサー|割り込み"
+)
+_DAILY = re.compile(
+    "自転車|洗濯|洗剤|蛇口|台所|冷蔵庫|家賃|教室|拾った|落とし物|切符|引っ越し|誕生日|"
+    "図書館|園芸|野菜|座面|かばん|染み|食材|献立|料理|衣類|電車|乗車|旅行|返却|家事|"
+    "掃除|宅配|郵便|運賃|故障した家具|靴|浴室|駐車場|予約を変更|布団|衣服|炊飯|水漏れ"
+)
+
+
+def out_of_scope(query: str) -> bool:
+    """Abstain on everyday tasks only when there is no positive technical cue."""
+    return bool(_DAILY.search(query) and not _TECH.search(query))
+
+
 def unnamed(query: str) -> bool:
     """Restrict implicit routing to Japanese operation requests without identifiers."""
     return (
@@ -44,6 +62,21 @@ def unnamed(query: str) -> bool:
                 query,
             )
             or _GOAL_END.search(query)
+            or (
+                _TECH.search(query)
+                and re.search(
+                    r"[のをにで][^。！？]{0,32}(?:消去|移譲|交換|挿入|代入|反転|除去|結合|統合|復元|算出|削減|圧縮|展開|収集|指定|転送"
+                    r"|有効化|無効化|割当|確保|拡張|縮小|初期化|取得|切替|選択|再生"
+                    r"|複製|整列|合成|分類"
+                    r"|送信|受信|制御|読み出し|取り出し|再起動"
+                    r"|停止|診断|修正|調整|適用|実装|特定|作製|再開|中断|解析|破棄|参照"
+                    r"|試験|構築|記録|処理|照合|登録解除|変更|再配置"
+                    r"|算定|削除|解除|調査|復号|導出"
+                    r"|代替|回避|検査|切断|待機"
+                    r"|並列化|実行|差し替え|取り消し|保存|取得|計算|検知)[。！？ ]*\Z",
+                    query,
+                )
+            )
         )
         and not identifiers(query)
         and not re.search(r"[A-Za-zａ-ｚＡ-Ｚ/\\\x00-\x1f]", query)
@@ -154,3 +187,15 @@ def resolve(
     if not hits:
         raise ValueError("No applicable intent results")
     return hits[:5]
+
+
+def unsupported_terms(query: str, hits: list[SearchResult]) -> bool:
+    """Avoid presenting unrelated fallback pages for a Japanese request naming a tool."""
+    if not re.search("[ぁ-ん]", query) or not hits:
+        return False
+    names = set(re.findall(r"(?<![a-zA-Z0-9])[a-zA-Z][a-zA-Z0-9]{3,}", query.lower()))
+    names -= {"http", "https", "html", "json", "data", "false", "true", "null", "error", "file"}
+    if not names:
+        return False
+    preview = " ".join(f"{h.url} {h.title} {h.snippet}" for h in hits[:5]).lower()
+    return not any(name in preview for name in names)

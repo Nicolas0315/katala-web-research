@@ -114,6 +114,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     purpose34 = fused in ("purpose34", "intent35", "intent36")
     if fused in ("intent35", "intent36") and archive and not external_port:
         name = profile(query)[0]
+        if fused == "intent36" and not name and intent_client.out_of_scope(query):
+            return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         automatic = fused == "intent36" and not name and intent_client.unnamed(query)
         if automatic or (
             intent_client.eligible(name, query)
@@ -563,6 +565,9 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         from . import purpose_fusion
 
         purpose_fusion.apply(hits)
+    if fused == "intent36" and archive and not external_port and not name:
+        if intent_client.unsupported_terms(query, hits):
+            hits.clear()
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )

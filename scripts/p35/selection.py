@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 import numpy as np
 from constraints import preferences
 from facets import conditions, contrast, evaluate, evidence, manual_signals
+from operation_keys import matches
+from operation_units import bias as unit_bias
 from ranking import Candidates, Request, predict
 from routing import PRODUCTS, Router
 
@@ -154,6 +156,10 @@ class Selector:
             else predict(model, pools)
         )
         for plan, g, s in zip(plans, pools, scores, strict=True):
+            if self.views:
+                for family, positions in self.sections(plan, g.ids):
+                    rows = [self.index.rows[j] for j in g.ids[positions]]
+                    s[positions] += 3.2 * np.asarray(matches(plan.request.query, family, rows))
             for host in plan.margins:
                 if self.views and host == "docs.docker.com":
                     rules = list(manual_signals(plan.request.query))
@@ -181,6 +187,7 @@ class Selector:
                 # Distinguish opposite operations before cutting to 16 and again during screening.
                 if self.views:
                     bias = 0.7 * np.asarray(contrast(plan.request.query, host, rows))
+                    bias += np.asarray(unit_bias(plan.request.query, host, rows))
                 else:
                     bias = 0.85 * np.asarray(evidence(plan.request.query, host, rows))
                 s[ix] += bias - 0.28 * plan.margins[host]
@@ -212,6 +219,7 @@ class Selector:
             if self.views:
                 from declarations import match, requested
 
+                hints[ix] += np.asarray(unit_bias(q, host, rows))
                 hints[ix] += np.asarray(match(requested(q, host), [self.views.kinds[j] for j in ids[ix]]))
             if self.sources and host == "doc.rust-lang.org":
                 hints[ix] += 0.5 * np.asarray(self.sources.prefer(q, ids[ix], rows))
