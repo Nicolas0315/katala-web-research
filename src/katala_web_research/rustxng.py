@@ -209,14 +209,22 @@ def _search(query, port, archive, external_port, timing):
                         local = corroborate()
                         intent_data = intent_future.result()
                 resolving = time.perf_counter()
-                selected = intent_client.resolve(archive, name, query, intent_data, local, source=fused)
-                if guides:
+                if section_eligible:
+                    reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}))
+                selected = intent_client.resolve(
+                    archive,
+                    name,
+                    query,
+                    intent_data,
+                    local,
+                    source=fused,
+                    passages=reserved,
+                    guides=guides if reserved else [],
+                )
+                if guides and not reserved:
                     selected = examples.merge(guides, selected)
                 if context:
                     selected = page_context.combine(selected, context)
-                if section_eligible:
-                    reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}))
-                    selected = bilingual_sections.combine(query, selected, reserved)
                 if automatic:
                     selected = page_context.exclude_rejected(query, selected)
                 if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:

@@ -30,6 +30,17 @@ fn terms(text: &str) -> HashSet<String> {
 }
 fn find(db: &Connection, msg: &Value) -> Result<Value> {
     let mut set = terms(msg["query"].as_str().ok_or("missing query")?);
+    if let Some(dict) = msg["dictionary"].as_object() {
+        let q = msg["query"].as_str().unwrap_or_default();
+        for (k, v) in dict {
+            if k.bytes().all(|b| b.is_ascii_lowercase())
+                && v.as_str()
+                    .is_some_and(|s| s.split_whitespace().any(|w| q.contains(w)))
+            {
+                set.insert(k.clone());
+            }
+        }
+    }
     for k in msg["keys"].as_array().ok_or("missing keys")? {
         set.insert(k.as_str().ok_or("bad key")?.to_owned());
     }
@@ -55,14 +66,14 @@ fn find(db: &Connection, msg: &Value) -> Result<Value> {
             if seen.insert(url.clone()) {
                 group.push(json!({"url":url,"title":r.get::<_,String>(0)?,"snippet":r.get::<_,String>(2)?,"source":format!("section-{family}"),"score":r.get::<_,f64>(3)?}));
             }
-            if group.len() == 3 {
+            if group.len() == 8 {
                 break;
             }
         }
         groups.push(group);
     }
     let mut hits = vec![];
-    for i in 0..3 {
+    for i in 0..8 {
         for g in &groups {
             if let Some(h) = g.get(i) {
                 hits.push(h.clone())
@@ -71,7 +82,100 @@ fn find(db: &Connection, msg: &Value) -> Result<Value> {
     }
     Ok(Value::Array(hits))
 }
+static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例|例示|具体例|短いコード|見本|試しに|書き方|練習").unwrap()
+});
+static SPEC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("言語|仕様|規則|条件|構文|文法|定義|宣言|コンパイラ|コンパイル時|許され|取り扱|どのように扱|型の|属性|キーワード|リテラル|保証|振る舞い|未定義動作|制約|禁止|有効範囲|意味を|表記|規定").unwrap()
+});
+static LIB: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("標準ライブラリ|標準の|組み込み関数|標準機能").unwrap());
+
+fn intent(q: &str, fallback: &str) -> &'static str {
+    if q.contains("言語仕様") {
+        "reference"
+    } else if LIB.is_match(q) {
+        "library"
+    } else if EXAMPLE.is_match(q) && !q.contains("例外") {
+        "lesson"
+    } else if SPEC.is_match(q) || fallback == "reference" {
+        "reference"
+    } else if fallback == "library" {
+        "library"
+    } else {
+        "lesson"
+    }
+}
+
+// Compare all admitted passages and original candidates before the final top-five cut.
+fn rank(m: &Value) -> Result<Value> {
+    let query = m["query"].as_str().ok_or("missing query")?;
+    let style = intent(query, m["style"].as_str().unwrap_or_default());
+    let target = format!("section-{style}");
+    let primary = m["primary"].as_array().ok_or("missing primary")?;
+    let extra = m["extra"].as_array().ok_or("missing extra")?;
+    let strong = SPEC.is_match(query) || LIB.is_match(query) || EXAMPLE.is_match(query);
+    let mut scored: Vec<(f64, Value)> = Vec::new();
+    let tokens = terms(query);
+    for (i, h) in extra.iter().enumerate() {
+        let title = terms(h["title"].as_str().unwrap_or_default());
+        let overlap = tokens
+            .intersection(&title)
+            .map(|w| w.chars().count() - 1)
+            .sum::<usize>();
+        let matches = h["source"] == target;
+        let prior = if matches && strong {
+            1.05
+        } else if matches {
+            0.54
+        } else {
+            0.0
+        };
+        let score = prior + 0.78 / (1.0 + i as f64 * 0.18) + 0.05 * overlap.min(8) as f64;
+        scored.push((score, h.clone()));
+    }
+    for (i, h) in primary.iter().enumerate() {
+        let url = h["url"].as_str().unwrap_or_default();
+        let scope = match style {
+            "reference" => "/reference/",
+            "library" => "/std/",
+            _ => "/rust-by-example/",
+        };
+        let supported = url.starts_with("https://doc.rust-lang.org/") && url.contains(scope);
+        let prior = if supported {
+            2.55
+        } else if url.starts_with("https://doc.rust-lang.org/rust-by-example/") && !strong {
+            2.1
+        } else {
+            1.44
+        };
+        let score = prior / (1.0 + 0.33 * i as f64);
+        if let Some(pair) = scored.iter_mut().find(|(_, x)| x["url"] == h["url"]) {
+            pair.0 = score.max(pair.0) + 0.18;
+        } else {
+            scored.push((score, h.clone()));
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut seen = HashSet::new();
+    Ok(Value::Array(
+        scored
+            .into_iter()
+            .filter(|(_, h)| seen.insert(h["url"].clone().to_string()))
+            .take(5)
+            .enumerate()
+            .map(|(i, (_, mut h))| {
+                h["rank"] = json!(i + 1);
+                h
+            })
+            .collect(),
+    ))
+}
+
 fn combine(m: &Value) -> Result<Value> {
+    if m.get("query").is_some() {
+        return rank(m);
+    }
     let primary = m["primary"].as_array().ok_or("missing primary")?;
     let extra = m["extra"].as_array().ok_or("missing extra")?;
     let n = (if m["rust"] == true { 4 } else { 2 }).min(primary.len());
@@ -172,6 +276,18 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn classified_intent() {
+        assert_eq!(intent("構文の規則を知りたい", ""), "reference");
+        assert_eq!(intent("構文を実例で確かめたい", ""), "lesson");
+        assert_eq!(intent("標準ライブラリのメソッドを調べたい", ""), "library");
+    }
+    #[test]
+    fn supplementary_candidate_can_lead() {
+        let result=combine(&json!({"query":"宣言の規則","style":"lesson","primary":[{"url":"a"}],"extra":[{"url":"b","source":"section-reference"},{"url":"b","source":"section-reference"}]})).unwrap();
+        assert_eq!(result[0]["url"], "b");
+        assert_eq!(result.as_array().unwrap().len(), 2);
+    }
     #[test]
     fn tokens() {
         let t = terms("文字列のByte型");

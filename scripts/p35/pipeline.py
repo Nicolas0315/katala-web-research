@@ -239,9 +239,14 @@ class Pipeline:
                 vectors, urls, families, ids = self.sections
                 for i, scores in zip(active, embeddings[active] @ vectors.T, strict=True):
                     semantic = {}
+                    counts = {}
                     for j in np.argsort(-scores, kind="stable"):
+                        family = families[j]
+                        if counts.get(family, 0) >= 16 or urls[j] in semantic:
+                            continue
+                        counts[family] = counts.get(family, 0) + 1
                         semantic.setdefault(urls[j], [float(scores[j]), families[j], ids[j]])
-                        if len(semantic) == 12:
+                        if len(semantic) == 48:
                             break
                     results[i]["semantic"] = semantic
         return results
