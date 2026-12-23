@@ -75,6 +75,14 @@ RULES = (
 # Explicit API families are shared by routing, retrieval and ranking.
 ACTIONS = {
     "developer.mozilla.org": (
+        ("ベクター.*文字列リスト.*(?:総数|個数)", "/svgstringlist/numberofitems"),
+        ("データ要素.*機械.*値", "/htmldataelement/value"),
+        ("ベクター.*別形式.*縦", "/svgforeignobjectelement/y"),
+        ("バイナリ.*塊.*文字列", "/blob/text"),
+        ("画像.*含.*読み込み.*完了", "/window/load_event"),
+        ("アニメーション.*タイムライン.*変更", "/animation/timeline"),
+        ("復号.*不正.*例外", "/textdecoder/fatal"),
+        ("音声.*音量.*ノード.*作成", "/baseaudiocontext/creategain"),
         ("(?:独自|カスタム)プロパティ.*登録", "/css/registerproperty_static"),
         ("要素.*タイムライン.*(?:終点|終了)", "/viewtimeline/endoffset"),
         ("バックグラウンド同期.*イベント.*タグ", "/syncevent/tag"),
@@ -93,6 +101,11 @@ ACTIONS = {
         ("直接通信.*接続.*状態", "/rtcpeerconnection/connectionstate"),
     ),
     "docs.docker.com": (
+        ("(?:コンテナ|クラウド).*(?:課金|利用料金).*確認", "/offload/usage"),
+        ("(?:外部|連携).*鍵保管庫.*(?:列挙|一覧)", "/mcp/secret/ls"),
+        ("(?:連携|外部).*秘密情報.*鍵保管庫.*(?:登録|設定)", "/mcp/secret/set"),
+        ("隔離環境.*ログレベル.*確認.*変更", "/daemon/log-level"),
+        ("デスクトップ.*クラスタ.*設定", "/desktop/kubernetes"),
         ("エージェント.*(?:計算専用|計算機|電卓)", "/tools/calculator"),
         ("エージェント.*リンク.*開", "/tools/open-url"),
         ("(?:複数.*イメージ|一括).*ビルド.*設定ファイル", "/build/bake/reference"),
@@ -107,6 +120,13 @@ ACTIONS = {
         ("エージェント.*モデル.*(?:提供元|接続設定)", "/getting-started/set-up-a-model"),
     ),
     "docs.kernel.org": (
+        ("シャドウ.*ページテーブル", "/kvm/x86/mmu.html"),
+        ("メディアコントローラ.*(?:登録|接続)", "/media/mc-core.html"),
+        ("汎用入出力.*コントローラ.*ドライバ", "/gpio/driver.html"),
+        ("ファームウェア.*コールバック", "/pldmfw/driver-ops.html"),
+        ("音声.*プラットフォームドライバ", "/soc/platform.html"),
+        ("デジタル音声.*(?:伝送|インターフェース)", "/soc/dai.html"),
+        ("サウンドカード.*(?:設定|有効)", "/sound/alsa-configuration.html"),
         ("基板管理.*(?:通信|ドライバ)", "/driver-api/ipmi.html"),
         ("シリアルバス.*(?:表示灯|点灯)", "/leds/ledtrig-usbport.html"),
         ("(?:ドライバ|周辺機器).*直接転送エンジン", "/dmaengine/client.html"),
@@ -115,6 +135,11 @@ ACTIONS = {
         ("カーネル.*アドレス空間.*ホスト", "/uml/nommu-uml.html"),
     ),
     "numpy.org": (
+        ("(?:最後|末尾).*二.*軸.*転置", ".ndarray.mt.html"),
+        ("(?:各列|フィールド).*書式.*(?:型|レコード)", ".rec.format_parser.html"),
+        ("任意.*次元.*べき基底.*評価", ".polynomial.polyvalnd.html"),
+        ("文字列.*辞書順.*前", ".strings.less.html"),
+        ("マスク付き配列.*非ゼロ.*添字", ".maskedarray.nonzero.html"),
         ("配列.*正接.*(?:角度|逆関数)", ".arctan.html"),
         ("配列.*十進数字|十進数字.*要素", ".isdecimal.html"),
     ),

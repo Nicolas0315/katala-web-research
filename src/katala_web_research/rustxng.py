@@ -135,11 +135,12 @@ def _search(query, port, archive, external_port, timing):
             and name in ("", "rust")
             and (not intent_client.identifiers(query) or intent_client.eligible(name, query))
         ):
+            from . import examples
             from .book_search import find
 
             before = time.perf_counter()
             try:
-                guides = find(archive, query)
+                guides = find(archive, query) or examples.find(archive, query)
             except (OSError, sqlite3.Error):
                 guides = []
             if timing is not None:
@@ -657,7 +658,10 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
                 from .book_search import chapters
 
                 try:
+                    from . import examples
+
                     chapters(archive)
+                    examples.index(archive)
                 except (OSError, sqlite3.Error):
                     pass
             focus.warm(archive)
