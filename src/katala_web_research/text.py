@@ -9,7 +9,7 @@ SPACE_RE = re.compile(r"\s+")
 
 
 def collapse_space(value: str) -> str:
-    return SPACE_RE.sub(" ", unescape(value or "").lstrip("\ufeff")).strip()
+    return SPACE_RE.sub(" ", unescape(value or "").lstrip("\ufeff")).strip(" ")
 
 
 def normalize_url(url: str) -> str:
