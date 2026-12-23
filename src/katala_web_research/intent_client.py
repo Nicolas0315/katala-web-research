@@ -140,6 +140,7 @@ def resolve(
     *,
     source: str = "intent35",
     passages: list[SearchResult] | None = None,
+    route: str | None = None,
     guides: list[SearchResult] | None = None,
 ) -> list[SearchResult]:
     if data.get("mode", "intent35") != source or (not key and source != "intent36"):
@@ -221,7 +222,7 @@ def resolve(
         goal_comparison.compare(query, hits, goal_comparison.model(archive))
         from . import bilingual_sections
 
-        if bilingual_sections.system_operation(query):
+        if route == "system" or (route is None and bilingual_sections.system_operation(query)):
             hits.sort(key=lambda h: not h.url.startswith("https://docs.kernel.org/"))
         elif passages:
             if guides:

@@ -63,7 +63,7 @@ SYSTEM = re.compile(
     "ブロック入出力|ファイルシステム|カーネル|割り込み要求|デバイスドライバ|ページキャッシュ|ネットワーク名前空間|仮想ファイルシステム|割り込みハンドラ|ブロックデバイス"
 )
 MANUAL = re.compile(
-    "組み込み開発|マイコン|マイクロコントローラ|ベアメタル|リンカ|リンク時|コンパイラ|コンパイル|コンパイル対象|警告を|警告の|ドキュメント生成|文書生成|クレート|ビルド対象|最適化レベル|ターゲット指定|未定義動作|安全でない|非安全|生ポインタ|メモリ配置|文書コメント"
+    "初期化前|未初期化|参照カウント|巻き戻|資源管理|有効期間|例外安全|組み込み開発|マイコン|マイクロコントローラ|ベアメタル|リンカ|リンク時|コンパイラ|コンパイル|コンパイル対象|警告を|警告の|ドキュメント生成|文書生成|クレート|ビルド対象|最適化レベル|ターゲット指定|未定義動作|安全でない|非安全|生ポインタ|メモリ配置|文書コメント"
 )
 
 
@@ -72,6 +72,16 @@ def system_operation(query):
     return bool(
         SYSTEM.search(query) and not re.search("Rust|クレート|トレイト|借用|ライフタイム|マイコン", query, re.I)
     )
+
+
+def route(archive, query):
+    path = archive.with_name(archive.name + ".sections")
+    result = native_sections.request(path, route=query) if path.is_file() else None
+    if result in ("system", "data", "general"):
+        return result
+    if system_operation(query):
+        return "system"
+    return "data" if data_operation(parallel_terms.positive(query)) else "general"
 
 
 def matches(query):
@@ -157,6 +167,7 @@ def combine(query, primary, extra):
                 url=h.url,
                 title=h.title,
                 source=h.source,
+                support=h.metadata.get("body_support"),
                 pair=h.metadata.get("passage_rank"),
                 semantic=h.metadata.get("semantic_position"),
             )
@@ -189,7 +200,7 @@ def combine(query, primary, extra):
     return result
 
 
-def rerank(archive, hits, semantic):
+def rerank(archive, hits, semantic, query=""):
     """Fuse independent passage rankings, retrieving only local rows by URL."""
     if not semantic:
         return hits
@@ -205,10 +216,12 @@ def rerank(archive, hits, semantic):
         and isinstance(entry[2], int)
     ]
     native = native_sections.request(
-        path, lexical=[h.url for h in hits], resolve=[[url, e[1], e[2]] for url, e in entries]
+        path, goal=query, lexical=[h.url for h in hits], resolve=[[url, e[1], e[2]] for url, e in entries]
     )
+    support = []
     order = None
     if isinstance(native, dict):
+        support = native.get("support", [])
         order = native["order"]
         native = native["rows"]
     scores = {} if order is not None else {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
@@ -224,11 +237,13 @@ def rerank(archive, hits, semantic):
                 row = db.execute(statements[entry[1]], (entry[2], url)).fetchone()
                 if row:
                     native.append((i, *row))
-    for i, title, body in native:
+    for j, (i, title, body) in enumerate(native):
         url, entry = entries[i]
         rows[url] = SearchResult(title, url, body, source="section-" + entry[1], score=entry[0])
         if order is None:
             scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+        if j < len(support) and support[j]:
+            rows[url].metadata["body_support"] = support[j]
         rows[url].metadata["semantic_position"] = i + 1
         if len(entry) == 4 and isinstance(entry[3], int) and 1 <= entry[3] <= 8:
             rows[url].metadata["passage_rank"] = entry[3]
