@@ -147,13 +147,16 @@ def resolve(
         if len(urls) > 64 or not all(isinstance(u, str) for u in urls):
             raise ValueError("Invalid intent URLs")
         pages = {}
-        if urls:
-            slots = ",".join("?" for _ in urls)
-            sql = (
+        # The worker returns at most 16 hits. Pad the last block with SQL NULLs.
+        for start in range(0, len(urls), 16):
+            block = urls[start : start + 16]
+            args = [PREFIX + "%", *block, *([None] * (16 - len(block)))]
+            for u, title, snippet, body in db.conn.execute(
                 "SELECT url,title,substr(content,1,480),CASE WHEN url LIKE ? THEN content END "
-                "FROM pages WHERE url IN (" + slots + ")"
-            )
-            pages = {u: (t, s, body) for u, t, s, body in db.conn.execute(sql, [PREFIX + "%", *urls])}
+                "FROM pages WHERE url IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                args,
+            ):
+                pages[u] = (title, snippet, body)
         for item in data["hits"]:
             if not isinstance(item, dict):
                 raise ValueError("Invalid intent hit")
