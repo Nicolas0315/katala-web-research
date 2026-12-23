@@ -230,6 +230,13 @@ class Router:
         bonus = scope_bonus(query)
         if goals is not None:
             from operation_keys import key
+            from purpose_paths import docker_family
+
+            branch = docker_family(query)
+            if branch:
+                bonus[HOSTS.index("docs.docker.com")] = 7
+            if re.search("コンパイラ.*(?:ロック|静的検査)|ロック.*コンパイラ", query):
+                bonus[HOSTS.index("docs.kernel.org")] = 3.5
 
             if (
                 key(query, "doc.rust-lang.org")
@@ -237,7 +244,10 @@ class Router:
                 and re.search("型|ビット|符号|マクロ|予約語|構文|モジュール|コンパイル", query)
             ):
                 bonus[HOSTS.index("doc.rust-lang.org")] = 7
-            return self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
+            routes = self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
+            if branch and routes and not any(host == "docs.docker.com" for host, _ in routes):
+                return [routes[0], ("docs.docker.com", 2.0)]
+            return routes
         similarity = peaks @ np.array([20.0, 40.0, 20.0])
         if not bonus.any():
             # Let strong document matches rescue an ambiguous operation. Be conservative

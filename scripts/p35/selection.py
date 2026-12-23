@@ -8,6 +8,7 @@ from constraints import preferences
 from facets import conditions, contrast, evaluate, evidence, manual_signals
 from operation_keys import matches
 from operation_units import bias as unit_bias
+from purpose_paths import path_bonus
 from ranking import Candidates, Request, predict
 from routing import PRODUCTS, Router
 
@@ -162,6 +163,8 @@ class Selector:
                     s[positions] += 3.2 * np.asarray(matches(plan.request.query, family, rows))
             for host in plan.margins:
                 if self.views and host == "docs.docker.com":
+                    ix = [i for i, j in enumerate(g.ids) if self.hosts[j] == host]
+                    s[ix] += path_bonus(plan.request.query, [self.index.rows[g.ids[i]] for i in ix])
                     rules = list(manual_signals(plan.request.query))
                     if rules:
                         ix = [i for i, j in enumerate(g.ids) if self.hosts[j] == host]
@@ -187,6 +190,10 @@ class Selector:
                 # Distinguish opposite operations before cutting to 16 and again during screening.
                 if self.views:
                     bias = 0.7 * np.asarray(contrast(plan.request.query, host, rows))
+                    if host == "docs.docker.com":
+                        bias += path_bonus(plan.request.query, rows)
+                    else:
+                        bias += 0.9 * np.asarray(matches(plan.request.query, host, rows))
                     bias += np.asarray(unit_bias(plan.request.query, host, rows))
                 else:
                     bias = 0.85 * np.asarray(evidence(plan.request.query, host, rows))
@@ -219,6 +226,8 @@ class Selector:
             if self.views:
                 from declarations import match, requested
 
+                if host == "docs.docker.com":
+                    hints[ix] += 0.65 * np.asarray(path_bonus(q, rows))
                 hints[ix] += np.asarray(unit_bias(q, host, rows))
                 hints[ix] += np.asarray(match(requested(q, host), [self.views.kinds[j] for j in ids[ix]]))
             if self.sources and host == "doc.rust-lang.org":

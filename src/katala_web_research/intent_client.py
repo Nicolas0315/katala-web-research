@@ -33,7 +33,7 @@ _GOAL_END = re.compile(
 
 
 _TECH = re.compile(
-    "配列|行列|関数|変数|メソッド|スレッド|カーネル|ドライバ|ソケット|コンテナ|イメージ|"
+    "推論モデル|コンパイラ|係数|級数|外部ツール|隔離環境|配列|行列|関数|変数|メソッド|スレッド|カーネル|ドライバ|ソケット|コンテナ|イメージ|"
     "ネットワーク|ビルド|ブラウザ|イベント|要素|ストリーム|メモリ|ファイル|ポインタ|反復子|"
     "型の|型に|ベクトル|多項式|プロセス|デバイス|ボリューム|オブジェクト|符号化|ビット|"
     "パケット|プログラム|サーバー|文字列|スタイル|ページ内|アプリ|端末|センサー|割り込み"
@@ -71,7 +71,7 @@ def unnamed(query: str) -> bool:
                     r"|送信|受信|制御|読み出し|取り出し|再起動"
                     r"|停止|診断|修正|調整|適用|実装|特定|作製|再開|中断|解析|破棄|参照"
                     r"|試験|構築|記録|処理|照合|登録解除|変更|再配置"
-                    r"|算定|削除|解除|調査|復号|導出"
+                    r"|加算|減算|乗算|除算|転置|算定|削除|解除|調査|復号|導出"
                     r"|代替|回避|検査|切断|待機"
                     r"|並列化|実行|差し替え|取り消し|保存|取得|計算|検知)[。！？ ]*\Z",
                     query,
@@ -139,7 +139,24 @@ def resolve(
     hits: list[SearchResult] = []
     corroborated = {hit.url: i for i, hit in enumerate((local or [])[:5], 1)}
     seen = set()
+    from .page_aliases import PREFIX, identity
+
+    families = set()
     with closing(Archive(archive, read_only=True)) as db:
+        urls = [x.get("url") for x in data["hits"] if isinstance(x, dict)]
+        if len(urls) > 64 or not all(isinstance(u, str) for u in urls):
+            raise ValueError("Invalid intent URLs")
+        pages = {}
+        # The worker returns at most 16 hits. Pad the last block with SQL NULLs.
+        for start in range(0, len(urls), 16):
+            block = urls[start : start + 16]
+            args = [PREFIX + "%", *block, *([None] * (16 - len(block)))]
+            for u, title, snippet, body in db.conn.execute(
+                "SELECT url,title,substr(content,1,480),CASE WHEN url LIKE ? THEN content END "
+                "FROM pages WHERE url IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                args,
+            ):
+                pages[u] = (title, snippet, body)
         for item in data["hits"]:
             if not isinstance(item, dict):
                 raise ValueError("Invalid intent hit")
@@ -155,9 +172,14 @@ def resolve(
             ):
                 raise ValueError("Invalid intent page")
             seen.add(url)
-            row = db.conn.execute("SELECT title,substr(content,1,480) FROM pages WHERE url=?", (url,)).fetchone()
+            row = pages.get(url)
             if row is None:
                 raise ValueError("Index and archive differ")
+            if source == "intent36":
+                group = identity(url, row[2])
+                if group in families:
+                    continue
+                families.add(group)
             rank = len(hits) + 1
             ranks = {source: rank}
             if url in corroborated:
