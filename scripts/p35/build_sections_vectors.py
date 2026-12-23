@@ -18,7 +18,14 @@ def build(index, model, output):
         """).fetchall()
     vectors = Encoder(model).batches([f"{title} {body}" for _, title, body, _, _ in rows])
     with output.open("xb") as f:
-        np.savez(f, urls=[r[0] for r in rows], vectors=vectors, families=[r[3] for r in rows], ids=[r[4] for r in rows])
+        np.savez(
+            f,
+            passages=[f"{title} {body[:300]}" for _, title, body, _, _ in rows],
+            urls=[r[0] for r in rows],
+            vectors=vectors,
+            families=[r[3] for r in rows],
+            ids=[r[4] for r in rows],
+        )
     print(len(rows), vectors.shape)
 
 

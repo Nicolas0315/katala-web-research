@@ -59,14 +59,13 @@ def data_operation(query):
     )
 
 
-def eligible(archive, query):
+def matches(query):
     query = parallel_terms.positive(query)
-    return bool(
-        not data_operation(query)
-        and SIGNAL.search(query)
-        and not examples.OTHER.search(query)
-        and archive.with_name(archive.name + ".sections").is_file()
-    )
+    return bool(not data_operation(query) and SIGNAL.search(query) and not examples.OTHER.search(query))
+
+
+def eligible(archive, query):
+    return matches(query) and archive.with_name(archive.name + ".sections").is_file()
 
 
 def find(archive, query):
@@ -126,15 +125,25 @@ def combine(query, primary, extra):
     if not style:
         style = "library" if "/std/" in primary[0].url else "lesson"
     if os.getenv("KWR_SECTION_BINARY"):
+        # Keep large snippets and metadata in-process. Resolve only returned indices.
+        candidates = primary + extra
+
+        def compact(index, h):
+            return dict(index=index, url=h.url, title=h.title, source=h.source, pair=h.metadata.get("passage_rank"))
+
         native = native_sections.request(
-            query=parallel_terms.positive(query),
-            primary=[h.to_dict() for h in primary],
-            extra=[h.to_dict() for h in extra],
+            query=query,
+            primary=[compact(i, h) for i, h in enumerate(primary)],
+            extra=[compact(i, h) for i, h in enumerate(extra, len(primary))],
             style=style,
             rust=rust,
+            indices=True,
         )
-        if native is not None:
-            return [SearchResult(**row) for row in native]
+        if isinstance(native, list) and all(type(i) is int and 0 <= i < len(candidates) for i in native):
+            result = [candidates[i] for i in native]
+            for i, h in enumerate(result, 1):
+                h.rank = i
+            return result
     targeted = [h for h in extra if h.source == "section-" + style]
     # Protect the two leaders. Promote supporting evidence for a weak specialist tail.
     slots = 2 if not rust else 4
@@ -164,9 +173,9 @@ def rerank(archive, hits, semantic):
             "library": "SELECT title,body FROM library WHERE rowid=? AND url=?",
         }
         for i, (url, entry) in enumerate(list(semantic.items())[:48]):
-            if not url.startswith(examples.ROOT) or not isinstance(entry, list) or len(entry) != 3:
+            if not url.startswith(examples.ROOT) or not isinstance(entry, list) or len(entry) not in (3, 4):
                 continue
-            score, family, rid = entry
+            score, family, rid = entry[:3]
             if family not in statements or not isinstance(rid, int):
                 continue
             row = db.execute(statements[family], (rid, url)).fetchone()
@@ -174,4 +183,6 @@ def rerank(archive, hits, semantic):
                 continue
             rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=score)
             scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+            if len(entry) == 4 and isinstance(entry[3], int) and 1 <= entry[3] <= 8:
+                rows[url].metadata["passage_rank"] = entry[3]
     return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)
