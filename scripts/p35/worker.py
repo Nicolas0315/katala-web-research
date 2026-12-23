@@ -32,10 +32,18 @@ def parse(line, *, allow_auto=False):
     return Request(q, host), data.get("audit") is True
 
 
+def batch_window(adaptive, idle):
+    # Let returning clients rejoin a busy batch instead of splitting GPU passes.
+    if not adaptive:
+        return 0.0025
+    return 0.004 if idle < 0.005 else 0.0015
+
+
 def serve(model, path):
     from katala_web_research.local_socket import listener
 
     with listener(path) as server:
+        completed = float("-inf")
         print("ready", flush=True)
         while True:
             with ExitStack() as stack:
@@ -50,7 +58,7 @@ def serve(model, path):
                     conn = stack.enter_context(server.accept()[0])
                     arrival = time.perf_counter()
                     if not n:
-                        deadline = arrival + 0.0025
+                        deadline = arrival + batch_window(model.selector is not None, arrival - completed)
                     conn.settimeout(0.25)
                     try:
                         with conn.makefile("rb") as stream:

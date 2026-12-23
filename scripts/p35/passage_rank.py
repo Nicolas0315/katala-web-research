@@ -12,14 +12,18 @@ from segments import SegmentIndex
 from signals import grams
 
 
-def augmented(shard, request, scores, passages, overlap):
+def augmented(shard, request, scores, passages, overlap, *, lexical=None):
     """Union the new proposals, then rank each signal within the same document set."""
     goals, body, *profiles = passages
     if len(profiles) not in (0, 1, 3):
         raise ValueError("Unrecognized profile channels")
     combined = (sum(scores) + goals + body + sum(profiles)) / (len(scores) + len(passages))
     extra = [goals, body, overlap.scores(grams(request.query)), *profiles, combined]
-    group = shard.from_scores(request, scores, extra)
+    group = (
+        shard.from_scores(request, scores, extra)
+        if lexical is None
+        else shard.from_scores(request, scores, extra, lexical=lexical)
+    )
     ids = np.searchsorted(shard.indices, group.ids)
     x = np.column_stack([group.x, *[channel(s[ids]) for s in extra]]).astype(np.float32)
     return group, x

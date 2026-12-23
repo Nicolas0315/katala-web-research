@@ -13,6 +13,8 @@ from operation_units import bias as unit_bias
 from purpose_paths import path_bonus
 from ranking import Candidates, Request, predict
 from routing import PRODUCTS, Router
+from vocabulary import Vocabulary
+from vocabulary import role as api_role
 
 
 def budget(scores, k, *, agreed=False):
@@ -47,6 +49,7 @@ class Plan:
     pool: Candidates
     margins: dict
     features: np.ndarray | None = None
+    lexical: np.ndarray | None = None
 
 
 class Selector:
@@ -55,6 +58,7 @@ class Selector:
         self.hosts = [urlsplit(u).hostname for u in index.urls]
         self.router = Router(root, index, rank)
 
+        self.vocabulary = Vocabulary(index.rows) if expanded else None
         self.views = None
         if expanded:
             from operation_views import Views
@@ -109,8 +113,11 @@ class Selector:
     def prepare(self, request, vector, scores=None, passages=None):
         automatic = request.host == "auto"
         query = request.query
+        lexical = self.vocabulary.lookup(query) if self.vocabulary else None
         if automatic:
             routes = self.router.choose(query, vector, scores, passages[0] if self.views else None)
+            if lexical is not None:
+                routes = self.vocabulary.extend(routes, lexical, self.hosts, query)
             if not routes:
                 return None
             if len(routes) == 1:
@@ -133,7 +140,7 @@ class Selector:
                 from passage_rank import augmented
 
                 local = [s[shard.indices] for s in passages]
-                group, x = augmented(shard, r, projected, local, self.detail.words[host])
+                group, x = augmented(shard, r, projected, local, self.detail.words[host], lexical=lexical)
                 groups.append(group)
                 features.append(x)
         pool = (
@@ -141,9 +148,14 @@ class Selector:
             if len(groups) == 1
             else Candidates(np.concatenate([g.ids for g in groups]), np.vstack([g.x for g in groups]))
         )
-        return Plan(Request(query, routes[0][0]), pool, dict(routes), np.vstack(features) if features else None)
+        return Plan(
+            Request(query, routes[0][0]), pool, dict(routes), np.vstack(features) if features else None, lexical
+        )
 
     def sections(self, plan, ids):
+        if len(plan.margins) == 1:
+            yield next(iter(plan.margins)), slice(None)
+            return
         for host in plan.margins:
             ix = [i for i, j in enumerate(ids) if self.hosts[j] == host]
             if ix:
@@ -159,6 +171,8 @@ class Selector:
             else predict(model, pools)
         )
         for plan, g, s in zip(plans, pools, scores, strict=True):
+            if plan.lexical is not None:
+                s += 0.75 * plan.lexical[g.ids]
             if self.views:
                 paths = path_evidence(plan.request.query)
                 if paths:
@@ -215,6 +229,8 @@ class Selector:
                     )
                 if self.sources and host == "doc.rust-lang.org":
                     s[ix] += np.asarray(self.sources.prefer(plan.request.query, g.ids[ix], rows))
+            if plan.lexical is not None:
+                s += 0.75 * plan.lexical[g.ids]
             if self.views:
                 paths = path_evidence(plan.request.query)
                 if paths:
@@ -253,5 +269,7 @@ class Selector:
             paths = path_evidence(plan.request.query)
             if paths:
                 hints += np.asarray([1.5 * path_match(paths, self.index.urls[j]) for j in ids])
+            if plan.lexical is not None:
+                hints += 0.35 * plan.lexical[ids] + np.asarray([api_role(q, self.index.urls[j]) for j in ids])
             hints *= 1.35
         return hints, extra, preliminary

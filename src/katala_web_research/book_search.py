@@ -60,7 +60,7 @@ def find(archive, query):
         return []
     # A primitive type or a type property is not itself a learning request.
     if not re.search("学び|入門|練習|初めて|理解|書き方|例で", query) and re.search(
-        "基本型|基本的な性質|組み込み命令|基本ソフト|基本的な特性", query
+        "借用.*所有.*変換|所有.*借用.*切り替|基本型|基本的な性質|組み込み命令|基本ソフト|基本的な特性", query
     ):
         return []
     signals = [p for cue, p in TOPICS.items() if re.search(cue, query)]
