@@ -12,6 +12,12 @@ class SectionTests(unittest.TestCase):
         self.assertTrue(sections.matches("マイコンの周辺機器を初期化したい"))
         self.assertTrue(sections.matches("トレイトを使ってブロックデバイスを扱いたい"))
 
+    def test_system_operation_ignores_excluded_subject(self):
+        from katala_web_research import bilingual_sections as sections
+
+        self.assertFalse(sections.system_operation("ブロックデバイスではなく構造体の宣言方法を知りたい"))
+        self.assertTrue(sections.system_operation("トレイトではなくブロックデバイスを調べたい"))
+
     def test_guard_preserves_primary(self):
         query = "多次元配列を文字列化したいがコピーを作成しないで済ませたい"
         self.assertTrue(page_context.resource(query).endswith("array2string.html"))

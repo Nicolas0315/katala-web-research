@@ -68,6 +68,7 @@ MANUAL = re.compile(
 
 
 def system_operation(query):
+    query = parallel_terms.positive(query)
     return bool(
         SYSTEM.search(query) and not re.search("Rust|クレート|トレイト|借用|ライフタイム|マイコン", query, re.I)
     )
