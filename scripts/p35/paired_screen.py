@@ -60,3 +60,12 @@ def finalize(prior, logits, offsets):
     if not np.isfinite(scores).all():
         raise ValueError("Invalid final comparison")
     return scores
+
+
+def confident(group, first, hints, evidence, width):
+    """Skip native inference only for a stable leader and a wide adjusted gap."""
+    if group.ids[0] != first or width < 2:
+        return False
+    base = group.x[:width, -5]
+    adjusted = base + hints[:width] + [evidence.get(j, 0.0) for j in group.ids[:width]]
+    return bool(base[0] > max(base[1:]) and adjusted[0] - max(adjusted[1:]) >= 6.0)

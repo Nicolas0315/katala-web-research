@@ -16,6 +16,18 @@ class PairedScreenTests(unittest.TestCase):
         self.lib = paired_screen
         self.np = np
 
+    def test_skip_requires_margin_and_stable_leader(self):
+        from types import SimpleNamespace
+
+        g = SimpleNamespace(ids=self.np.array([4, 5, 6]), x=self.np.zeros((3, 5)))
+        g.x[:, 0] = [8, 2, 1]
+        hints = self.np.zeros(3)
+        self.assertTrue(self.lib.confident(g, 4, hints, {}, 3))
+        self.assertFalse(self.lib.confident(g, 5, hints, {}, 3))
+        self.assertFalse(self.lib.confident(g, 4, hints, {6: 3}, 3))
+        g.x[1, 0] = 8
+        self.assertFalse(self.lib.confident(g, 4, hints, {4: 8}, 3))
+
     def test_disagreement_uses_wider_gate(self):
         from types import SimpleNamespace
 
