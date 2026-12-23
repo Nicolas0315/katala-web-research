@@ -16,6 +16,7 @@ def main():
     for key in ("english", "japanese", "archive"):
         parser.add_argument(key, type=Path)
     parser.add_argument("--reference", type=Path, help="Optional rustup html/reference tree")
+    parser.add_argument("--supplement", action="store_true", help="Also include rustc and Nomicon from --rust-html")
     parser.add_argument("--rust-html", type=Path, help="Optional rustup HTML root for rustdoc and embedded-book")
     args = parser.parse_args()
     archive = args.archive.resolve()
@@ -72,7 +73,8 @@ def main():
                         if len(body) >= 150:
                             sections.add(db, "reference", html.unescape(title[1]), url, body[:2400], glossary)
             if args.rust_html:
-                for group in ("rustdoc", "embedded-book"):
+                groups = ("rustdoc", "embedded-book") + (("rustc", "nomicon") if args.supplement else ())
+                for group in groups:
                     base = args.rust_html / group
                     if not base.is_dir() or base.is_symlink():
                         raise ValueError("Missing rustup documentation tree")
