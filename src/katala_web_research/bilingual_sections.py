@@ -19,10 +19,11 @@ def terms(text):
 
 
 def initialize(db):
-    for family in FAMILIES:
-        db.execute(
-            f"CREATE VIRTUAL TABLE {family} USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)"
-        )
+    db.execute("CREATE VIRTUAL TABLE lesson USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)")
+    db.execute(
+        "CREATE VIRTUAL TABLE reference USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)"
+    )
+    db.execute("CREATE VIRTUAL TABLE library USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)")
 
 
 def add(db, family, title, url, body, glossary):
@@ -37,9 +38,12 @@ def add(db, family, title, url, body, glossary):
         return " ".join(sorted(tokens))
 
     slug = url.rsplit("/", 1)[-1].removesuffix(".html")
-    db.execute(
-        f"INSERT INTO {family} VALUES(?,?,?,?,?)", (title, url, body[:600], expand(title + " " + slug), expand(body))
-    )
+    insert = {
+        "lesson": "INSERT INTO lesson VALUES(?,?,?,?,?)",
+        "reference": "INSERT INTO reference VALUES(?,?,?,?,?)",
+        "library": "INSERT INTO library VALUES(?,?,?,?,?)",
+    }
+    db.execute(insert[family], (title, url, body[:600], expand(title + " " + slug), expand(body)))
 
 
 @lru_cache(maxsize=4)
@@ -65,7 +69,11 @@ def find(archive, query):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         for family in FAMILIES:
             hits = {}
-            sql = f"SELECT title,url,body,-bm25({family},0,0,0,2,1) FROM {family} WHERE {family} MATCH ? ORDER BY 4 DESC,rowid LIMIT 12"
+            sql = {
+                "lesson": "SELECT title,url,body,-bm25(lesson,0,0,0,2,1) FROM lesson WHERE lesson MATCH ? ORDER BY 4 DESC,rowid",
+                "reference": "SELECT title,url,body,-bm25(reference,0,0,0,2,1) FROM reference WHERE reference MATCH ? ORDER BY 4 DESC,rowid",
+                "library": "SELECT title,url,body,-bm25(library,0,0,0,2,1) FROM library WHERE library MATCH ? ORDER BY 4 DESC,rowid",
+            }[family]
             for title, url, body, score in db.execute(sql, (match,)):
                 hits.setdefault(url, SearchResult(title, url, body, source="section-" + family, score=score))
                 if len(hits) == 3:

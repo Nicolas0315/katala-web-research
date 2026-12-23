@@ -193,15 +193,11 @@ def resource(query):
     if os.getenv("KWR_NO_MANUAL_HINTS") == "1":
         return ""
     query = main_operation(query)
-    if re.search("ではなく|じゃなく|しないで|せず|する代わりに", query):
-        goal = positive(query)
-        if re.search("データ型|型情報", query) and re.search("サイズ|バイト数", goal):
-            return ARRAY_DOCS + "dtype.itemsize.html"
-        if "配列" in query and "ファイル" in query:
-            if "保存" in goal:
-                return ARRAY_DOCS + "save.html"
-            if re.search("読み込|ロード", goal):
-                return ARRAY_DOCS + "load.html"
+    if re.match(
+        r"(?:データ型|型情報)の(?:アラインメント|メモリ境界|記述)(?:ではなく|じゃなく)[、 ]*(?:格納)?(?:サイズ|バイト数)",
+        query,
+    ):
+        return ARRAY_DOCS + "dtype.itemsize.html"
     query = positive(query)
     if re.search("ではなく|を除く|以外|削除|停止|再起動|使わず|更新|終了|破棄", query):
         return ""

@@ -22,7 +22,7 @@ class SectionTests(unittest.TestCase):
             with closing(sqlite3.connect(str(path) + ".sections")) as db, db:
                 sections.initialize(db)
                 for family in sections.FAMILIES:
-                    for i in range(6):
+                    for i in [0] * 12 + [1, 2]:
                         sections.add(db, family, "標準関数", family + str(i), "関数の使い方", {})
             result = sections.find(path, "関数の使い方を学びたい")
             self.assertEqual(len(result), 9)
@@ -40,3 +40,14 @@ class SectionTests(unittest.TestCase):
         from katala_web_research import examples
 
         self.assertFalse(examples.find(None, "録画中のエラー通知の原因を調べたい"))
+
+    def test_changed_subject_or_destination(self):
+        for text in (
+            "配列ではなく文字列をファイルに保存したい",
+            "配列をファイルに保存する代わりにメモリに保存したい",
+            "データ型ではなくファイルのサイズを調べたい",
+            "配列をファイルに保存せず、画像をファイルに保存したい",
+            "データ型ではなくファイルのバイト数を知りたい",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(page_context.resource(text))
