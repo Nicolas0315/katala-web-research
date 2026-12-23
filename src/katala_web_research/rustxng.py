@@ -146,11 +146,11 @@ def _search(query, port, archive, external_port, timing):
             except (OSError, sqlite3.Error):
                 pass
         guides = []
+        route = bilingual_sections.route(archive, query) if fused == "intent36" and name in ("", "rust") else None
         if (
             fused == "intent36"
             and name in ("", "rust")
-            and not bilingual_sections.data_operation(query)
-            and not bilingual_sections.system_operation(query)
+            and route == "general"
             and (not intent_client.identifiers(query) or intent_client.eligible(name, query))
         ):
             from . import examples
@@ -217,7 +217,7 @@ def _search(query, port, archive, external_port, timing):
                 resolving = time.perf_counter()
                 if section_eligible:
                     resolve_start = time.perf_counter()
-                    reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}))
+                    reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}), query)
                     if timing is not None:
                         timing["resolve_ms"] = (time.perf_counter() - resolve_start) * 1000
                 selected = intent_client.resolve(
@@ -228,6 +228,7 @@ def _search(query, port, archive, external_port, timing):
                     local,
                     source=fused,
                     passages=reserved,
+                    route=route,
                     guides=guides if reserved else [],
                 )
                 if guides and not reserved:

@@ -56,6 +56,7 @@ class Encoder:
         self._compiled = None
         self._prefix = None
         self._constant = []
+        self.short_width = 48 if os.getenv("KWR_QUERY_WIDTH") == "48" else 64
 
     def prepare_queries(self):
         """Precompute keys and values for the constant instruction, excluding its final punctuation."""
@@ -97,7 +98,7 @@ class Encoder:
         mx = self.mx
         items = [self.tok.encode(instruction(q)) for q in queries]
         result = [None] * len(items)
-        for shared, width, indices, tokens in query_batches(items, self._constant, short_width=48):
+        for shared, width, indices, tokens in query_batches(items, self._constant, short_width=self.short_width):
             cache = self._prefix if shared else None
             v = self.hidden(tokens + [[0]] * (4 - len(tokens)), width, cache).astype(mx.float32)
             matrix = np.asarray(v / mx.maximum(mx.linalg.norm(v, axis=1, keepdims=True), 1e-8))
