@@ -130,6 +130,14 @@ def _search(query, port, archive, external_port, timing):
         name = profile(query)[0]
         if fused == "intent36" and not name and intent_client.out_of_scope(query):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
+        from . import page_context
+
+        context = []
+        if fused == "intent36" and not name and intent_client.unnamed(query):
+            try:
+                context = page_context.find(archive, query)
+            except (OSError, sqlite3.Error):
+                pass
         guides = []
         if (
             fused == "intent36"
@@ -142,13 +150,17 @@ def _search(query, port, archive, external_port, timing):
             before = time.perf_counter()
             try:
                 guides = find(archive, query)
-                guides = examples.merge(guides, examples.find(archive, query))
+                lessons = examples.find(archive, query)
+                if lessons and re.search("例から|例を|例で|実装例", query):
+                    guides = examples.merge(lessons, guides)
+                else:
+                    guides = examples.merge(guides, lessons)
             except (OSError, sqlite3.Error):
                 pass
             if timing is not None:
                 timing["guide"] = (time.perf_counter() - before) * 1000
 
-        if fused == "intent36" and not name and not guides:
+        if fused == "intent36" and not name and not guides and not context:
             from . import goal_comparison
 
             if goal_comparison.reject(query, goal_comparison.model(archive)):
@@ -186,6 +198,8 @@ def _search(query, port, archive, external_port, timing):
                 selected = intent_client.resolve(archive, name, query, intent_data, local, source=fused)
                 if guides:
                     selected = examples.merge(guides, selected)
+                if context:
+                    selected = page_context.combine(selected, context)
                 if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:
                     timing = intent_data["timing_ms"]
                     selected[0].metadata["timing_ms"] = {
@@ -208,6 +222,8 @@ def _search(query, port, archive, external_port, timing):
                 warnings.append("Intent ranking unavailable")
                 # Preserve the complete legacy search path when the optional model fails.
 
+        if context:
+            guides = page_context.combine(guides, context)
         if guides:
             return dict(queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides])
 
