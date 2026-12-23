@@ -205,6 +205,8 @@ def _search(query, port, archive, external_port, timing):
                     selected = examples.merge(guides, selected)
                 if context:
                     selected = page_context.combine(selected, context)
+                if automatic:
+                    selected = page_context.exclude_rejected(query, selected)
                 if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:
                     timing = intent_data["timing_ms"]
                     selected[0].metadata["timing_ms"] = {

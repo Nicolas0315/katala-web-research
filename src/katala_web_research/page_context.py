@@ -8,6 +8,7 @@ from functools import lru_cache
 from urllib.parse import urljoin
 
 from .models import SearchResult
+from .parallel_terms import positive
 
 CLI = "https://docs.docker.com/reference/cli/docker/"
 KERNEL = "https://docs.kernel.org/"
@@ -35,6 +36,9 @@ ACTIONS = (
 
 
 def command(query):
+    if os.getenv("KWR_NO_MANUAL_HINTS") == "1":
+        return ""
+    query = positive(query)
     if re.search(
         "画面上|消去|消す|消したい|画面で|管理画面|画面から|使わず|ではなく|以外|戻す|戻し|初期状態|初期化|リセット|変更|復元|削除|停止|再起動|更新|追加|登録|切り替",
         query,
@@ -163,6 +167,13 @@ def support(keys, own, extra, mode):
 ARRAY_DOCS = "https://numpy.org/doc/stable/reference/generated/numpy."
 WEB_API = "https://developer.mozilla.org/ja/docs/Web/API/"
 RESOURCES = (
+    ("メモリ.*マップ.*配列", "要素.*バイト|要素.*サイズ", ARRAY_DOCS + "memmap.itemsize.html"),
+    ("行列オブジェクト", "内積|行列との積", ARRAY_DOCS + "matrix.dot.html"),
+    ("エージェント", "ファイル.*読み書き|ファイル.*編集", "https://docs.docker.com/ai/docker-agent/tools/file/"),
+    ("サンドボックス", "プログラムから|開発キット", "https://docs.docker.com/sandboxes-api/sdk/"),
+    ("サンドボックス", "キット.*ビルド|キット.*ビルダー", "https://docs.docker.com/reference/cli/sbx/kit/builder/"),
+    ("ワーカー", "所有権|転送可能", WEB_API + "Web_Workers_API/Transferable_objects"),
+    ("要素", "アクセスキー|キー操作.*移動", WEB_API + "HTMLElement/accessKey"),
     ("データ型|型情報", "記述|外部表現", ARRAY_DOCS + "dtype.descr.html"),
     ("データ型", "メモリ境界|アラインメント", ARRAY_DOCS + "dtype.alignment.html"),
     ("多次元配列", "文字列に変換|文字列化", ARRAY_DOCS + "array2string.html"),
@@ -179,12 +190,29 @@ RESOURCES = (
 
 
 def resource(query):
-    if re.search("ではなく|を除く|以外|削除|停止|再起動|使わず", query):
+    if os.getenv("KWR_NO_MANUAL_HINTS") == "1":
+        return ""
+    query = positive(query)
+    if re.search("ではなく|を除く|以外|削除|停止|再起動|使わず|更新|終了|破棄", query):
         return ""
     for subject, operation, url in RESOURCES:
         if re.search(subject, query) and re.search(operation, query):
             return url
     return ""
+
+
+def exclude_rejected(query, hits):
+    """Drop an explicitly rejected resource even when retrieved by another channel."""
+    parts = re.split("ではなく|じゃなく|しないで|せず|する代わりに", query, maxsplit=1)
+    if len(parts) != 2:
+        return hits
+    denied = resource(parts[0])
+    if not denied or resource(parts[1]) == denied:
+        return hits
+    filtered = [hit for hit in hits if hit.url.rstrip("/") != denied.rstrip("/")]
+    for rank, hit in enumerate(filtered, 1):
+        hit.rank = rank
+    return filtered
 
 
 def find(archive, query):
