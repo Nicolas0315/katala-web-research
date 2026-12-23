@@ -1,0 +1,103 @@
+"""Local paragraph search with independent candidate budgets per documentation family."""
+
+import re
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
+
+from . import examples, parallel_terms
+from .models import SearchResult
+
+FAMILIES = ("lesson", "reference", "library")
+SIGNAL = re.compile(
+    "列挙型|所有権|借用|コンパイル|コンパイラ|トレイト|マクロ|ジェネリック|型引数|型推論|構造体|クロージャ|ライフタイム|スコープ|束縛|戻り値|関数|変数|型変換|型の|引数|タプル|イテレータ|反復子|スレッド|パターン|分岐|文字列|整数|配列|エラー|言語仕様|ソースコード|標準ライブラリ|メモリ|パニック|モジュール|クレート|コンストラクタ|ポインタ|ビルド|実行時|コンパイル時"
+)
+
+
+def terms(text):
+    return set(examples.words(text)) | set(re.findall("[a-z]{3,}", text.lower()))
+
+
+def initialize(db):
+    for family in FAMILIES:
+        db.execute(
+            f"CREATE VIRTUAL TABLE {family} USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)"
+        )
+
+
+def add(db, family, title, url, body, glossary):
+    if family not in FAMILIES:
+        raise ValueError(family)
+
+    def expand(text):
+        tokens = terms(text)
+        for token in tuple(tokens):
+            if token in glossary:
+                tokens.update(examples.words(glossary[token]))
+        return " ".join(sorted(tokens))
+
+    slug = url.rsplit("/", 1)[-1].removesuffix(".html")
+    db.execute(
+        f"INSERT INTO {family} VALUES(?,?,?,?,?)", (title, url, body[:600], expand(title + " " + slug), expand(body))
+    )
+
+
+@lru_cache(maxsize=4)
+def vocabulary(path, stamp):
+    return parallel_terms.load(path)
+
+
+def find(archive, query):
+    query = parallel_terms.positive(query)
+    if not SIGNAL.search(query) or examples.OTHER.search(query):
+        return []
+    path = archive.with_name(archive.name + ".sections")
+    if not path.is_file():
+        return []
+    lex = archive.with_name(archive.name + ".parallel.json")
+    keys = terms(query)
+    if lex.is_file():
+        keys.update(k for k, v in vocabulary(lex, lex.stat().st_mtime_ns).items() if any(w in query for w in v.split()))
+    if not keys:
+        return []
+    match = " OR ".join('"' + k + '"' for k in sorted(keys, key=lambda t: (-len(t), t))[:48])
+    groups = []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for family in FAMILIES:
+            hits = {}
+            sql = f"SELECT title,url,body,-bm25({family},0,0,0,2,1) FROM {family} WHERE {family} MATCH ? ORDER BY 4 DESC,rowid LIMIT 12"
+            for title, url, body, score in db.execute(sql, (match,)):
+                hits.setdefault(url, SearchResult(title, url, body, source="section-" + family, score=score))
+                if len(hits) == 3:
+                    break
+            groups.append(list(hits.values()))
+    # Scores from differently sized corpora are not comparable.
+    return [group[i] for i in range(3) for group in groups if len(group) > i]
+
+
+def combine(query, primary, extra):
+    if not extra:
+        return primary
+    style = examples.kind(query)
+    if not style and re.search(
+        "トレイト|ジェネリック|列挙型|クロージャ|借用|タプル|ライフタイム|イテレータ|構造体|コンパイル|マクロ", query
+    ):
+        style = "lesson"
+    rust = any(h.url.startswith(examples.ROOT) for h in primary[:2])
+    if not style and not rust:
+        return primary
+    if not style:
+        style = "library" if "/std/" in primary[0].url else "lesson"
+    targeted = [h for h in extra if h.source == "section-" + style]
+    # Protect the two leaders. Promote supporting evidence for a weak specialist tail.
+    slots = 2 if not rust else 4
+    result = []
+    seen = set()
+    for h in primary[:slots] + targeted[:2] + primary[slots:] + extra:
+        if h.url not in seen:
+            seen.add(h.url)
+            h.rank = len(result) + 1
+            result.append(h)
+        if len(result) == 5:
+            break
+    return result

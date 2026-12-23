@@ -1,0 +1,42 @@
+import unittest
+
+from katala_web_research import page_context
+
+
+class SectionTests(unittest.TestCase):
+    def test_guard_preserves_primary(self):
+        query = "多次元配列を文字列化したいがコピーを作成しないで済ませたい"
+        self.assertTrue(page_context.resource(query).endswith("array2string.html"))
+        self.assertFalse(page_context.resource("多次元配列を文字列化せず保存したい"))
+
+    def test_independent_budgets(self):
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from katala_web_research import bilingual_sections as sections
+
+        with TemporaryDirectory() as d:
+            path = Path(d) / "archive"
+            with closing(sqlite3.connect(str(path) + ".sections")) as db, db:
+                sections.initialize(db)
+                for family in sections.FAMILIES:
+                    for i in range(6):
+                        sections.add(db, family, "標準関数", family + str(i), "関数の使い方", {})
+            result = sections.find(path, "関数の使い方を学びたい")
+            self.assertEqual(len(result), 9)
+            self.assertEqual(len({h.source for h in result[:3]}), 3)
+            self.assertEqual(len({h.url for h in result}), 9)
+
+    def test_missing_index(self):
+        from pathlib import Path
+
+        from katala_web_research import bilingual_sections as sections
+
+        self.assertFalse(sections.find(Path("missing"), "型の定義"))
+
+    def test_media_is_not_a_rust_error_request(self):
+        from katala_web_research import examples
+
+        self.assertFalse(examples.find(None, "録画中のエラー通知の原因を調べたい"))
