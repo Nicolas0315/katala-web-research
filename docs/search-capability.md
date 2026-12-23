@@ -141,12 +141,14 @@ second bounded scan: indexed_documents: 0, skipped_unchanged: 13
 
 Raw result order is not trusted as final quality. `source_quality.py` classifies URLs into quality bands:
 
-- official docs
-- primary code
-- primary research
-- institutional
-- vendor docs
-- ordinary web
+The classifier first checks the trusted source registry. A matching entry supplies both the source type and the trust score. Otherwise, the first matching hostname rule below sets the category and base score.
+
+- official docs — 100
+- primary code — 85
+- primary research — 85
+- institutional — 75
+- vendor docs — 70
+- ordinary web — 50 when no other rule matches
 
 `kwr brief` and `kwr investigate` combine this classification with query overlap, primary-source bonuses, title matches, limited freshness signals, and provider-native boosts. This keeps official docs and primary research from being buried by broad blog results that merely repeat the query terms.
 
