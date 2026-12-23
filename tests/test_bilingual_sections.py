@@ -86,3 +86,18 @@ class SectionTests(unittest.TestCase):
             self.assertIsNone(native.request(primary=[]))
             self.assertIsNone(native._child)
             child.wait.assert_called_once()
+
+    def test_data_record_is_not_a_language_specification(self):
+        from katala_web_research import bilingual_sections
+        from katala_web_research.models import SearchResult
+
+        primary = [SearchResult("record", "https://numpy.org/doc/stable/")]
+        extra = [SearchResult("char", "https://doc.rust-lang.org/reference/types/char.html")]
+        self.assertIs(bilingual_sections.combine("レコード型の数値の集約仕様を確認したい", primary, extra), primary)
+
+    def test_data_queries_skip_guide_insertion(self):
+        from katala_web_research import bilingual_sections
+
+        for text in ("欠損値を含む配列を合計する例を見たい", "構造化配列の型を知りたい", "多次元配列の実例を見たい"):
+            self.assertTrue(bilingual_sections.data_operation(text))
+        self.assertFalse(bilingual_sections.data_operation("Rustで欠損値を表現する"))
