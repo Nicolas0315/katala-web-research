@@ -95,6 +95,19 @@ def _sections(archive: Path, directory: Path, query: str, prefix: str) -> list[S
 
 
 def search(query: str, port: int, archive: Path | None, external_port: int | None = None) -> dict:
+    if os.getenv("KWR_TIMINGS") != "1":
+        return _search(query, port, archive, external_port, None)
+    start = time.perf_counter()
+    timing: dict[str, float] = {}
+    result = _search(query, port, archive, external_port, timing)
+    if result["results"]:
+        timing.update(result["results"][0].get("metadata", {}).get("timing_ms", {}))
+    timing["total_search"] = (time.perf_counter() - start) * 1000
+    result["timing_ms"] = timing
+    return result
+
+
+def _search(query, port, archive, external_port, timing):
     if not isinstance(query, str) or not query.strip() or len(query) > 500:
         raise ValueError("Expected 1-500 characters")
     query = query.strip()
@@ -117,6 +130,24 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         name = profile(query)[0]
         if fused == "intent36" and not name and intent_client.out_of_scope(query):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
+        if (
+            fused == "intent36"
+            and name in ("", "rust")
+            and (not intent_client.identifiers(query) or intent_client.eligible(name, query))
+        ):
+            from .book_search import find
+
+            before = time.perf_counter()
+            try:
+                guides = find(archive, query)
+            except (OSError, sqlite3.Error):
+                guides = []
+            if timing is not None:
+                timing["guide"] = (time.perf_counter() - before) * 1000
+            if guides:
+                return dict(
+                    queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides]
+                )
         if fused == "intent36" and not name:
             from . import goal_comparison
 
@@ -139,7 +170,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
 
                 if fused == "intent36":
                     sent = time.perf_counter()
-                    intent_data = intent_client.exchange(intent_socket, name, query)
+                    try:
+                        intent_data = intent_client.exchange(intent_socket, name, query)
+                    finally:
+                        if timing is not None:
+                            timing["worker_roundtrip"] = (time.perf_counter() - sent) * 1000
                     received = time.perf_counter()
                     local = corroborate() if intent_client.competitive(intent_data) else []
                 else:
@@ -171,6 +206,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                 warnings.append("Intent ranking unavailable")
                 # Preserve the complete legacy search path when the optional model fails.
 
+    fallback_start = time.perf_counter()
     variants = expand(query)
     if directory and archive and len(variants) > 1:
         # Avoid retrieving thousands of matches for a bare product name.
@@ -235,7 +271,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
             if fused == "list21" and archive and gpu
             else None
         )
-        overlap = bool(directory and archive and key)
+        overlap = bool(directory and archive and (key or (os.getenv("KWR_FUSED") == "intent36" and not external_port)))
         sections = (
             pool.submit(_sections, archive, Path(directory), query, "https://" + PRODUCTS[key])
             if fused in ("hybrid18", "tasks19", "meaning20", "list21") and archive and directory and key
@@ -587,6 +623,8 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     if fused == "intent36" and archive and not external_port and not name:
         if intent_client.unsupported_terms(query, hits):
             hits.clear()
+    if timing is not None:
+        timing["fallback"] = (time.perf_counter() - fallback_start) * 1000
     return dict(
         queries=variants, external_attempted=fallback, warnings=warnings, results=[h.to_dict() for h in hits[:5]]
     )
@@ -615,6 +653,13 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
         if os.getenv("KWR_FUSED") == "cached25":
             focus.projection(archive)
         else:
+            if os.getenv("KWR_FUSED") == "intent36":
+                from .book_search import chapters
+
+                try:
+                    chapters(archive)
+                except (OSError, sqlite3.Error):
+                    pass
             focus.warm(archive)
             if os.getenv("KWR_FUSED") in (
                 "mart31",

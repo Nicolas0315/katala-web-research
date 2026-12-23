@@ -71,8 +71,10 @@ class Candidates:
 class Shard:
     def __init__(self, host, rows, vectors, indices):
         self.indices = indices
+        from coverage_rules import targets
         from operation_keys import symbols
 
+        self.targets = targets(rows, host)
         self.symbols = symbols(rows, host)
         self.branches = {}
         if host == "docs.docker.com":
@@ -106,6 +108,11 @@ class Shard:
                 family = self.branches.get(docker_family(request.query))
                 if family:
                     parts.append(np.asarray(family, dtype=np.int32))
+            from coverage_rules import action
+
+            target = action(request.query)
+            if target and target[0] == request.host and target[1] in self.targets:
+                parts.append(np.asarray(self.targets[target[1]], dtype=np.int32))
             exact = self.symbols.get(key(request.query, request.host))
             if exact:
                 parts.append(np.asarray(exact, dtype=np.int32))

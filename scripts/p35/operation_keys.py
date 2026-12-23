@@ -144,7 +144,15 @@ def key(query, host):
     if re.search("ではなく|以外の|の代わりに|停止せず|停止しな|削除せず|削除しな", query):
         return ""
     if host == "doc.rust-lang.org":
-        return rust_symbol(query)
+        from coverage_rules import module
+
+        if re.search("他言語.*外部関数.*宣言", query):
+            return "keyword.extern"
+        symbol = rust_symbol(query)
+        if symbol:
+            return symbol
+        section = module(query)
+        return section + "/index" if section else ""
     if host == "numpy.org":
         return single(query, OP)
     if host == "docs.docker.com" and "サブコマンド" not in query:
@@ -161,6 +169,8 @@ def symbols(rows, host):
             last = last.split(".")[-1]
         if host == "docs.docker.com" and "/cli/" not in path:
             continue
+        if host == "doc.rust-lang.org" and last == "index" and "/std/" in path:
+            out.setdefault(path.split("/std/", 1)[1], []).append(i)
         out.setdefault(last, []).append(i)
         if host == "docs.docker.com":
             out.setdefault("/".join(path.split("/")[-2:]), []).append(i)

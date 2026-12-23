@@ -229,7 +229,12 @@ class Router:
         )
         bonus = scope_bonus(query)
         if goals is not None:
+            from coverage_rules import action, module
             from operation_keys import key
+
+            section = module(query)
+            if section and not bonus.any():
+                bonus[HOSTS.index("doc.rust-lang.org")] = 5
             from purpose_paths import docker_family
 
             branch = docker_family(query)
@@ -247,12 +252,21 @@ class Router:
                 )
             ):
                 bonus[HOSTS.index("doc.rust-lang.org")] = 7
+            target = action(query)
+            if target:
+                bonus[HOSTS.index(target[0])] += 6
             routes = self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
+            if not routes and (target or section):
+                return [(target[0] if target else "doc.rust-lang.org", 0.0)]
+            if target and routes and all(h != target[0] for h, _ in routes):
+                return [routes[0], (target[0], 2.0)]
             if len(routes) == 1 and re.search(
                 "入力機器.*レポート|タッチパネル|音声機器|割り込み|周辺機器|デバイス|利用者空間|カーネル", query
             ):
                 if routes[0][0] != "docs.kernel.org":
                     return [routes[0], ("docs.kernel.org", 2.0)]
+            if section and len(routes) == 1 and routes[0][0] != "doc.rust-lang.org":
+                return [routes[0], ("doc.rust-lang.org", 2.0)]
             if branch and routes and not any(host == "docs.docker.com" for host, _ in routes):
                 return [routes[0], ("docs.docker.com", 2.0)]
             return routes
