@@ -278,15 +278,20 @@ class Pipeline:
                     counts = {}
                     shortlist = []
                     # Reserve slots for manuals even when examples dominate.
-                    limits = {"lesson": 16, "reference": 20, "library": 16, "manual": 12}
+                    limits = {"lesson": 16, "reference": 20, "library": 12, "manual": 8, "nomicon": 8}
                     for j in np.argsort(-scores, kind="stable"):
                         family = families[j]
                         bucket = "manual" if family == "lesson" and "/rust-by-example/" not in urls[j] else family
+                        if "/nomicon/" in urls[j]:
+                            bucket = "nomicon"
                         if counts.get(bucket, 0) >= limits[bucket] or urls[j] in semantic:
                             continue
                         counts[bucket] = counts.get(bucket, 0) + 1
                         semantic[urls[j]] = [float(scores[j]), family, ids[j]]
-                        if counts[bucket] <= {"lesson": 3, "manual": 1, "reference": 3, "library": 1}[bucket]:
+                        if (
+                            counts[bucket]
+                            <= {"lesson": 2, "manual": 1, "nomicon": 1, "reference": 3, "library": 1}[bucket]
+                        ):
                             shortlist.append(j)
                         if len(semantic) == 64:
                             break

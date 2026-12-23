@@ -82,6 +82,9 @@ fn find(db: &Connection, msg: &Value) -> Result<Value> {
     }
     Ok(Value::Array(hits))
 }
+static SAFETY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("未初期化|初期化前|生ポインタ|未定義動作|巻き戻|安全でない|非安全|参照カウント|資源管理|メモリ配置|整合性|例外安全|アラインメント|排他制御|パニック").unwrap()
+});
 static COMPILER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("コンパイラ|警告|最適化レベル|ターゲット指定|コンパイル対象|リンカ").unwrap()
 });
@@ -217,7 +220,22 @@ fn rank(m: &Value) -> Result<Value> {
         } else {
             0.0
         };
-        scored.push((score + bonus, h.clone()));
+        let count = h["support"].as_u64().unwrap_or(0).min(4);
+        let shared = if count >= 2 && !practice {
+            0.38 * count as f64
+        } else {
+            0.0
+        };
+        let specialist =
+            if url.contains("/nomicon/") && SAFETY.is_match(query) && !query.contains("言語仕様")
+            {
+                0.80 + dense + 0.25 * count as f64
+            } else if url.contains("/reference/") && style == "reference" && count >= 2 {
+                0.45
+            } else {
+                0.0
+            };
+        scored.push((score + bonus + shared + specialist, h.clone()));
     }
     for (i, h) in primary.iter().enumerate() {
         let url = h["url"].as_str().unwrap_or_default();
@@ -389,6 +407,120 @@ fn fused_rows_keep_lexical_ties_and_ignore_missing() {
     assert_eq!(r["order"], json!(["b", "c", "a", "d"]));
 }
 
+// Route by the requested operation, ignoring a rejected subject.
+fn route(query: &str) -> &'static str {
+    static SYSTEM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("ブロック入出力|ファイルシステム|カーネル|割り込み要求|デバイスドライバ|ページキャッシュ|ネットワーク名前空間|割り込みハンドラ|ブロックデバイス").unwrap()
+    });
+    static LANGUAGE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("(?i)rust|クレート|トレイト|借用|ライフタイム|マイコン").unwrap()
+    });
+    static DATA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("レコード型|構造化配列|配列スカラー|マスク配列|欠損値|多次元配列").unwrap()
+    });
+    static CODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("(?i)rust|トレイト|借用|ライフタイム|コンパイラ").unwrap());
+    let q = positive(query);
+    if SYSTEM.is_match(&q) && !LANGUAGE.is_match(&q) {
+        "system"
+    } else if DATA.is_match(&q) && !CODE.is_match(&q) {
+        "data"
+    } else {
+        "general"
+    }
+}
+
+// Bilingual concept groups. Count each concept once, even if a long passage repeats it.
+const CONCEPTS: &[(&str, &str)] = &[
+    (
+        "初期化前 未初期化 初期化されていない",
+        "uninit uninitialized",
+    ),
+    ("初期化", "initialize initialized initialization"),
+    ("有効期間 ライフタイム 生存期間", "lifetime lifetimes"),
+    ("省略 補完", "elision elide elided"),
+    ("借用 借り", "borrow borrowing borrows"),
+    ("所有権 所有者", "ownership owning owner"),
+    (
+        "解放 破棄 後始末",
+        "drop dropping destructor destructors deallocation",
+    ),
+    ("資源 リソース", "resources resource"),
+    ("参照カウント 参照数", "count counted counting refcount"),
+    ("共有 スレッド間", "shared sharing share"),
+    ("排他 ロック", "mutex lock locking"),
+    ("整合性 異常終了", "poison poisoning poisoned inconsistent"),
+    ("巻き戻 巻きもど", "unwind unwinding"),
+    ("パニック", "panic panics panicking"),
+    ("ポインタ", "pointer pointers ptr"),
+    ("生ポインタ", "raw"),
+    ("型変換 キャスト 明示的に変換", "cast casts casting"),
+    ("安全でない 非安全 安全性", "unsafe safety"),
+    ("未定義動作", "undefined"),
+    ("アラインメント 境界整列", "alignment aligned"),
+    ("メモリ配置 メモリ上の配置", "layout representation"),
+    ("可変 書き換え", "mutable mutability"),
+    ("参照", "reference references"),
+    ("トレイト", "trait traits"),
+    ("型推論 推論", "inferred inference infer"),
+    ("タプル", "tuple tuples"),
+    ("構造体", "struct structs structure"),
+    ("列挙型 列挙子", "enum enums enumeration"),
+    ("属性", "attribute attributes"),
+    ("警告", "warning warnings warn lint lints"),
+    ("優先順位", "precedence priority"),
+    ("呼び出し", "call calls calling"),
+    ("引数", "arguments argument parameter parameters"),
+    ("戻り値 値を返", "return returns returning"),
+    ("マクロ", "macro macros"),
+    ("識別子", "identifier identifiers"),
+    ("外部関数 外部言語 他言語", "ffi foreign"),
+    ("例外", "exception exceptions"),
+    ("スレッド", "threads thread threading"),
+    ("メモリ", "memory"),
+    ("並行 並列", "concurrency concurrent parallel"),
+    ("ジェネリック 総称型", "generic generics"),
+    ("クロージャ", "closure closures"),
+];
+fn evidence(query: &str, rows: &Value) -> Vec<usize> {
+    let q = positive(query);
+    let active: Vec<_> = CONCEPTS
+        .iter()
+        .filter(|(ja, _)| ja.split_whitespace().any(|w| q.contains(w)))
+        .collect();
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            if active.is_empty() {
+                return 0;
+            }
+            let body = r[2].as_str().unwrap_or_default().to_lowercase();
+            let words: HashSet<_> = body.split(|c: char| !c.is_ascii_alphabetic()).collect();
+            active
+                .iter()
+                .filter(|(ja, en)| {
+                    en.split_whitespace().any(|w| words.contains(w))
+                        || ja.split_whitespace().any(|w| body.contains(w))
+                })
+                .count()
+        })
+        .collect()
+}
+#[test]
+fn evidence_excludes_rejected_concepts() {
+    assert_eq!(route("ブロックデバイスではなく構造体を作りたい"), "general");
+    assert_eq!(route("トレイトではなくカーネルを調べたい"), "system");
+    assert_eq!(route("多次元配列を転置したい"), "data");
+    assert_eq!(
+        evidence(
+            "所有権ではなく借用と有効期間",
+            &json!([[0, "", "ownership"], [1, "", "borrow borrow lifetimes"]])
+        ),
+        vec![0, 2]
+    );
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
@@ -400,9 +532,17 @@ fn main() -> Result<()> {
         )?;
         for line in lines {
             let m: Value = serde_json::from_str(&line?)?;
-            let output = if let Some(entries) = m.get("resolve") {
+            let output = if let Some(q) = m["route"].as_str() {
+                Ok(json!(route(q)))
+            } else if let Some(entries) = m.get("resolve") {
                 resolve_rows(&db, entries).and_then(|rows| match m.get("lexical") {
-                    Some(lex) => fuse_rows(entries, lex, rows),
+                    Some(lex) => {
+                        let support = evidence(m["goal"].as_str().unwrap_or_default(), &rows);
+                        fuse_rows(entries, lex, rows).map(|mut result| {
+                            result["support"] = json!(support);
+                            result
+                        })
+                    }
                     None => Ok(rows),
                 })
             } else if m.get("primary").is_some() {

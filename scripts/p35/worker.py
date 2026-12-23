@@ -36,7 +36,7 @@ def batch_window(adaptive, idle):
     # Let returning clients rejoin a busy batch instead of splitting GPU passes.
     if not adaptive:
         return 0.0025
-    return 0.0035 if idle < 0.005 else 0.0015
+    return 0.004 if idle < 0.005 else 0.0025
 
 
 def serve(model, path):
