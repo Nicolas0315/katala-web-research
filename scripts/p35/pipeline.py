@@ -254,7 +254,9 @@ class Pipeline:
         if self.screen is not None:
             queries = [r.query for r in requests]
             if self.japanese is not None:
-                native = self.japanese.screen(queries, ordered, self.localized, WIDTH)
+                # Keep two runners-up beyond the top five. Bound the Japanese GPU batch.
+                width = 7 if self.selector.views is not None and os.getenv("KWR_SKIP_MULTILINGUAL") == "1" else WIDTH
+                native = self.japanese.screen(queries, ordered, self.localized, width)
                 ordered, hints, screen_logits, agreement = paired_prefix(
                     self.screen,
                     queries,
@@ -322,7 +324,7 @@ class Pipeline:
                     for name, rows in (("pool", pools[i]), ("kept", kept[i]), ("top", group), ("raw", top[i]))
                 }
                 if screen_logits is not None:
-                    n = WIDTH if agreement is not None else screen_logits.shape[1]
+                    n = width if agreement is not None else screen_logits.shape[1]
                     result["stages"]["screen"] = [urls[j] for j in screening[i].ids[:n]]
                     if agreement is not None:
                         pair = [urls[j] for j in group.ids[: self.screen.width]]
@@ -353,7 +355,8 @@ class Pipeline:
 
                     count = comparisons(decision, agreement[i], expanded=self.selector.views is not None)
                     if self.selector.views is not None and os.getenv("KWR_ALLOW_THIRD") != "1":
-                        count = min(2, count)
+                        # Revisit close seconds even when the two lightweight scores agree.
+                        count = 2 if decision[0] - decision[1] < 0.5 else min(2, count)
                 if count:
                     active.append(i)
                     groups.append(Candidates(g.ids[:count], g.x[:count]))

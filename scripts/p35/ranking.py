@@ -74,6 +74,13 @@ class Shard:
         from operation_keys import symbols
 
         self.symbols = symbols(rows, host)
+        self.branches = {}
+        if host == "docs.docker.com":
+            from purpose_paths import BRANCHES
+
+            for i, row in enumerate(rows):
+                for branch in set(row["url"].split("/")) & BRANCHES.keys():
+                    self.branches.setdefault(branch, []).append(i)
         self.vectors = vectors
         self.goals = Overlap([" ".join(row["intents"]) for row in rows])
         self.source = Overlap([row["title"] + " " + row["summary"][:300] for row in rows])
@@ -93,6 +100,12 @@ class Shard:
         if extra:
             from operation_keys import key
 
+            if request.host == "docs.docker.com":
+                from purpose_paths import docker_family
+
+                family = self.branches.get(docker_family(request.query))
+                if family:
+                    parts.append(np.asarray(family, dtype=np.int32))
             exact = self.symbols.get(key(request.query, request.host))
             if exact:
                 parts.append(np.asarray(exact, dtype=np.int32))

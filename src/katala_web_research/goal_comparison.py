@@ -109,6 +109,9 @@ def model(archive):
 def reject(query, data):
     if not data or not re.search("[ぁ-ん]", query):
         return False
+    # Defer specific technical requests to the worker's passage-based scope check.
+    if re.search("コンパイラ|静的検査|推論モデル|多項式|級数|デバイスドライバ|型別名|コンテナイメージ", query):
+        return False
     weights = data["scope"]
     scores = [weights[g] for g in grams(query) if g in weights]
     if len(scores) < 4:

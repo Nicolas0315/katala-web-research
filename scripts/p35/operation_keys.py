@@ -81,6 +81,8 @@ def single(q, rules):
 
 
 def rust_symbol(q):
+    if re.search("標準エラー.*改行.*(?:なし|付けず|入れず|しない)", q):
+        return "macro.eprint"
     if "符号付き" in q and "符号なし" in q:
         return ""
     if "外部関数" in q:
@@ -122,7 +124,7 @@ def rust_symbol(q):
 
 
 def key(query, host):
-    if re.search("ではなく|以外の|の代わりに", query):
+    if re.search("ではなく|以外の|の代わりに|停止せず|停止しな|削除せず|削除しな", query):
         return ""
     if host == "doc.rust-lang.org":
         return rust_symbol(query)
