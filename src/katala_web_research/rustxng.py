@@ -130,6 +130,7 @@ def _search(query, port, archive, external_port, timing):
         name = profile(query)[0]
         if fused == "intent36" and not name and intent_client.out_of_scope(query):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
+        guides = []
         if (
             fused == "intent36"
             and name in ("", "rust")
@@ -140,22 +141,20 @@ def _search(query, port, archive, external_port, timing):
 
             before = time.perf_counter()
             try:
-                guides = find(archive, query) or examples.find(archive, query)
+                guides = find(archive, query)
+                guides = examples.merge(guides, examples.find(archive, query))
             except (OSError, sqlite3.Error):
-                guides = []
+                pass
             if timing is not None:
                 timing["guide"] = (time.perf_counter() - before) * 1000
-            if guides:
-                return dict(
-                    queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides]
-                )
-        if fused == "intent36" and not name:
+
+        if fused == "intent36" and not name and not guides:
             from . import goal_comparison
 
             if goal_comparison.reject(query, goal_comparison.model(archive)):
                 return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         automatic = fused == "intent36" and not name and intent_client.unnamed(query)
-        if automatic or (
+        if (automatic or (guides and os.getenv("KWR_INTENT_SOCKET"))) or (
             intent_client.eligible(name, query)
             and not (purpose_rank.indirect(name, query) or api_intent.lookup(name, query))
         ):
@@ -177,7 +176,7 @@ def _search(query, port, archive, external_port, timing):
                         if timing is not None:
                             timing["worker_roundtrip"] = (time.perf_counter() - sent) * 1000
                     received = time.perf_counter()
-                    local = corroborate() if intent_client.competitive(intent_data) else []
+                    local = corroborate() if not guides and intent_client.competitive(intent_data) else []
                 else:
                     with ThreadPoolExecutor(max_workers=1) as pool:
                         intent_future = pool.submit(intent_client.exchange, intent_socket, name, query)
@@ -185,6 +184,8 @@ def _search(query, port, archive, external_port, timing):
                         intent_data = intent_future.result()
                 resolving = time.perf_counter()
                 selected = intent_client.resolve(archive, name, query, intent_data, local, source=fused)
+                if guides:
+                    selected = examples.merge(guides, selected)
                 if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:
                     timing = intent_data["timing_ms"]
                     selected[0].metadata["timing_ms"] = {
@@ -206,6 +207,9 @@ def _search(query, port, archive, external_port, timing):
             except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, sqlite3.Error):
                 warnings.append("Intent ranking unavailable")
                 # Preserve the complete legacy search path when the optional model fails.
+
+        if guides:
+            return dict(queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides])
 
     fallback_start = time.perf_counter()
     variants = expand(query)

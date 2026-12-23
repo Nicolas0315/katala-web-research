@@ -3,7 +3,7 @@
 import math
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from functools import lru_cache
 
@@ -11,7 +11,7 @@ from .models import SearchResult
 
 PREFIX = "https://doc.rust-lang.org/rust-by-example/ja/"
 LANGUAGE = re.compile(
-    "パイプ|リテラル|エラー型|Rust|マクロ|トレイト|タプル|列挙型|構造体|所有権|借用|ライフタイム|型引数|型変換|ジェネリック|クロージャ|コンパイラ|コンパイル|型推論|スコープ|束縛|参照外し|パターンマッチ|モジュール|可変参照|不変参照|宣言|定数|関数|型の|型を|型に|型で|戻り値|反復子|メソッド|変数|文字列|ループ|条件分岐|式を|演算子|配列|テスト|ソースコード|実行時|ビルド時|パッケージ|ライブラリ|外部クレート|スレッド|パニック|スライス|ドキュメントコメント",
+    "子プロセス|パターン|パイプ|リテラル|エラー型|Rust|マクロ|トレイト|タプル|列挙型|構造体|所有権|借用|ライフタイム|型引数|型変換|ジェネリック|クロージャ|コンパイラ|コンパイル|型推論|スコープ|束縛|参照外し|パターンマッチ|モジュール|可変参照|不変参照|宣言|定数|関数|型の|型を|型に|型で|戻り値|反復子|メソッド|変数|文字列|ループ|条件分岐|式を|演算子|配列|テスト|ソースコード|実行時|ビルド時|パッケージ|ライブラリ|外部クレート|スレッド|パニック|スライス|ドキュメントコメント",
     re.I,
 )
 OTHER = re.compile(
@@ -21,6 +21,16 @@ OTHER = re.compile(
 
 # Translate stable source and chapter identifiers into Japanese search terms.
 GLOSSARY = {
+    "wait": "待機 終了 子プロセス",
+    "create": "新規 作成 ファイル 書き込み",
+    "custom": "独自 追加 カスタム",
+    "cfg": "条件付きコンパイル 条件 コンパイラ",
+    "where": "制約 境界 型引数 記述",
+    "match": "照合 パターン 分岐",
+    "process": "プロセス",
+    "file": "ファイル",
+    "loop": "無限ループ",
+    "dsl": "言語 特化",
     "if": "条件分岐",
     "else": "分岐",
     "boxing": "格納 ポインタ",
@@ -49,7 +59,7 @@ GLOSSARY = {
     "loops": "ループ",
     "functions": "関数",
     "macro": "マクロ",
-    "generics": "ジェネリック",
+    "generics": "ジェネリック 総称型 型に依存 具体的な型",
     "traits": "トレイト",
     "testing": "テスト",
     "lifetime": "ライフタイム",
@@ -66,6 +76,79 @@ LESSON = re.compile(
 )
 
 
+ROOT = "https://doc.rust-lang.org/"
+API = re.compile("手続き.*マクロ|トークン|字句|区切り記号|識別子|句読点|ソース.*位置")
+SPEC = re.compile("規則|文法|仕様|構文|定義を確認|禁止|予約語|キーワード|未定義動作|コンパイル時|可視性|暗黙|省略規則")
+TERMS = {
+    "unsafety": "安全性 メモリ 操作 危険",
+    "keyword": "キーワード 証明 責任 関数 ブロック 宣言",
+    "inline": "直接 埋め込み 命令",
+    "ident": "識別子 名前",
+    "spacing": "隣接 空白 結合 間隔 単独",
+    "tokentree": "単一 木 一個 一つ 種類",
+    "tokenstream": "列 連続 トークン列 並び 入力 出力",
+    "delimiter": "区切り 種類 括弧",
+    "group": "グループ 括弧 囲む まとまり",
+    "punct": "句読点 演算子 記号 一文字",
+    "lexerror": "字句 解析 エラー 失敗",
+    "span": "範囲 ソース 位置 行番号 衛生",
+    "literal": "リテラル 数値 文字列 定数",
+    "available": "利用可能 使用可能 判定 実行中",
+    "identifiers": "識別子 名前 命名",
+    "whitespace": "空白 改行",
+    "comments": "コメント 注釈",
+    "conditional": "条件付き 条件別",
+    "compilation": "コンパイル",
+    "const": "定数 コンパイル時",
+    "eval": "評価",
+    "destructors": "破棄 解放 順序",
+    "undefined": "未定義 動作",
+    "attributes": "属性",
+    "coercions": "強制 暗黙 型変換",
+    "layout": "配置 サイズ 境界整列 整列境界 フィールド 構造体",
+    "privacy": "公開 非公開",
+    "visibility": "可視性 公開範囲",
+    "keywords": "予約語 キーワード",
+    "elision": "省略 推論",
+    "procedural": "手続き",
+    "macros": "マクロ",
+    "assembly": "アセンブリ",
+    "expressions": "式の評価",
+    "patterns": "パターン",
+    "paths": "パス 名前解決",
+    "tokens": "字句 トークン",
+    "unsafe": "安全 保証",
+    "mutability": "可変性",
+    "interior": "内部",
+    "subtyping": "部分型 変性",
+    "names": "名前 名前空間",
+    "variables": "変数",
+    "allocation": "メモリ 割り当て",
+    "linkage": "リンク 結合 クレート 出力 ライブラリ 形式",
+    "sized": "サイズ 大きさ",
+    "trait": "トレイト",
+    "type": "型の",
+    "crates": "クレート",
+    "grammar": "文法",
+    "syntax": "構文",
+    "files": "ファイル",
+    "statements": "文の種類",
+    "panic": "パニック",
+    "divergence": "発散",
+}
+
+
+def bilingual(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_titles'").fetchone():
+        return {}
+    # Restrict projection to unambiguous single-word English headings.
+    pairs = defaultdict(Counter)
+    for en, ja in db.execute("SELECT en,ja FROM rust_titles ORDER BY url"):
+        if re.fullmatch("[A-Za-z]{3,}", en):
+            pairs[en.lower()][ja] += 1
+    return {k: next(iter(v)) for k, v in pairs.items() if len(v) == 1}
+
+
 def words(text):
     for word in re.findall("[一-龥々ァ-ヶー]{2,}", text):
         for n in range(2, min(5, len(word)) + 1):
@@ -78,19 +161,26 @@ def _load(path, stamp):
     rows = []
     postings = defaultdict(list)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        terms = bilingual(db)
         for url, title, body in db.execute(
-            "SELECT url,title,content FROM pages WHERE url LIKE ? ORDER BY url", (PREFIX + "%",)
+            "SELECT url,title,content FROM pages WHERE url LIKE ? ORDER BY url", (ROOT + "%",)
         ):
-            if (
-                not url.startswith(PREFIX)
-                or not re.fullmatch(r"[a-zA-Z0-9_/-]+\.html", url[len(PREFIX) :])
-                or not title
-                or not body
-            ):
+            if not title or not body:
                 continue
-            slug = url[len(PREFIX) :].removesuffix(".html")
-            tokens = re.findall("[a-z]+", slug)
-            labels = " ".join(GLOSSARY.get(t, "") for t in tokens)
+            if url.startswith(PREFIX) and re.fullmatch(r"[a-zA-Z0-9_/-]+[.]html", url[len(PREFIX) :]):
+                slug = url[len(PREFIX) :]
+                labels = ""
+            elif url.startswith(ROOT) and re.fullmatch(
+                r"(?:reference/[a-z_-]+|proc_macro/(?:enum|struct|fn|trait)[.][a-zA-Z0-9_]+)[.]html", url[len(ROOT) :]
+            ):
+                slug = url[len(ROOT) :]
+                labels = "手続き マクロ トークン " if slug.startswith("proc_macro/") else "仕様 文法 規則 "
+            else:
+                continue
+            for t in re.findall("[a-z]+", slug.lower().removesuffix(".html")):
+                labels += " " + " ".join(
+                    d.get(t, "") for d in ((GLOSSARY, terms) if url.startswith(PREFIX) else (GLOSSARY, TERMS, terms))
+                )
             head = set(words(title + " " + labels))
             intro = set(words(body[:350]))
             for token in head | intro | set(words(body)):
@@ -114,13 +204,25 @@ def index(archive):
 
 
 def find(archive, query):
-    if not LANGUAGE.search(query) or OTHER.search(query):
+    # A language reference chapter cannot resolve platform-specific syntax
+    # or the contract of a particular standard library operation.
+    if re.search("スタイルシート|ファイルシステム|分散ロック|生ポインタ|書式指定", query) and not re.search(
+        "使用例|実装例|コード例|例で", query
+    ):
+        return []
+    api = bool(API.search(query))
+    spec = bool(
+        SPEC.search(query) or re.search("メモリ.*安全|クレート.*リンク|構造体.*配置|型.*整列|リンク.*ライブラリ", query)
+    )
+    if not (LANGUAGE.search(query) or api or spec) or OTHER.search(query):
         return []
     example = bool(re.search("例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例", query))
-    example = example or bool(LESSON.search(query))
-    if not example and re.search("一覧|種類|使い分け|選べば|標準機能|標準の|トレイトオブジェクト", query):
+    example = example or bool(LESSON.search(query) or re.search("独自.*条件|ジェネリック.*制約", query))
+    if not (example or api or spec) and re.search(
+        "一覧|種類|使い分け|選べば|標準機能|標準の|トレイトオブジェクト", query
+    ):
         return []
-    if not example and not re.search(
+    if not (example or api or spec) and not re.search(
         "トレイト|タプル|クロージャ|マクロ|構造体|列挙型|型推論|パターンマッチ|型引数|ライフタイム|束縛|ジェネリック|コンパイル|スコープ|クレート|所有権|借用",
         query,
     ):
@@ -136,12 +238,54 @@ def find(archive, query):
         total += w
         for j, m in ids:
             scores[j] += m * w
+    for j in list(scores):
+        url = rows[j][0]
+        slug = url.rsplit("/", 1)[1].split(".")[0]
+        if url.startswith(PREFIX):
+            if example and slug in GLOSSARY:
+                # Reward coverage of distinct parts of a lesson title, independently of body length.
+                matches = sum(w in query for w in GLOSSARY[slug].split())
+                scores[j] *= 1 + 0.42 * matches
+            if example:
+                scores[j] *= 1.28
+        elif "/proc_macro/" in url:
+            if "/struct.Group." in url and "グループ" in query:
+                scores[j] *= 1.6
+            if not api:
+                del scores[j]
+            elif "マクロ" in query or "トークン" in query:
+                scores[j] *= 1.45
+        elif spec:
+            scores[j] *= 1.65
+        elif example:
+            scores[j] *= 0.45
     order = sorted(scores, key=lambda i: (-scores[i], i))[:5]
-    if not order or scores[order[0]] < max(7, total * (0.48 if example else 1.32)):
+    if not order or scores[order[0]] < max(7, total * (0.48 if example else 0.85 if spec else 1.32)):
         return []
     return [
         SearchResult(
-            url=rows[j][0], title=rows[j][1], snippet=rows[j][2], source="rust-example", rank=n, score=scores[j]
+            url=rows[j][0],
+            title=rows[j][1],
+            snippet=rows[j][2],
+            source="rust-example" if rows[j][0].startswith(PREFIX) else "rust-reference",
+            rank=n,
+            score=scores[j],
         )
         for n, j in enumerate(order, 1)
     ]
+
+
+def merge(primary, secondary):
+    """Reserve visible slots for an independent retrieval channel."""
+    if not secondary:
+        return primary
+    n = 4 if primary and primary[0].source == "rust-example" else 3
+    order = primary[:n] + secondary[: 5 - n] + primary[n:] + secondary[5 - n :]
+    result = []
+    seen = set()
+    for hit in order:
+        if hit.url not in seen:
+            seen.add(hit.url)
+            hit.rank = len(result) + 1
+            result.append(hit)
+    return result[:5]
