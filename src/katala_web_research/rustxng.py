@@ -130,7 +130,9 @@ def _search(query, port, archive, external_port, timing):
         name = profile(query)[0]
         if fused == "intent36" and not name and intent_client.out_of_scope(query):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
-        from . import page_context
+        from . import bilingual_sections, page_context
+
+        reserved = []
 
         context = []
         if fused == "intent36" and not name and intent_client.unnamed(query):
@@ -160,6 +162,10 @@ def _search(query, port, archive, external_port, timing):
                     guides = examples.merge(lessons, guides)
                 else:
                     guides = examples.merge(guides, lessons)
+            except (OSError, sqlite3.Error):
+                pass
+            try:
+                reserved = bilingual_sections.find(archive, query)
             except (OSError, sqlite3.Error):
                 pass
             if timing is not None:
@@ -205,6 +211,8 @@ def _search(query, port, archive, external_port, timing):
                     selected = examples.merge(guides, selected)
                 if context:
                     selected = page_context.combine(selected, context)
+                if reserved:
+                    selected = bilingual_sections.combine(query, selected, reserved)
                 if automatic:
                     selected = page_context.exclude_rejected(query, selected)
                 if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:
@@ -231,6 +239,8 @@ def _search(query, port, archive, external_port, timing):
 
         if context:
             guides = page_context.combine(guides, context)
+        if reserved:
+            guides = bilingual_sections.combine(query, guides, reserved)
         if guides:
             return dict(queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides])
 

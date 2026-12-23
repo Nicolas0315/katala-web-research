@@ -192,6 +192,12 @@ RESOURCES = (
 def resource(query):
     if os.getenv("KWR_NO_MANUAL_HINTS") == "1":
         return ""
+    query = main_operation(query)
+    if re.match(
+        r"(?:データ型|型情報)の(?:アラインメント|メモリ境界|記述)(?:ではなく|じゃなく)[、 ]*(?:格納)?(?:サイズ|バイト数)",
+        query,
+    ):
+        return ARRAY_DOCS + "dtype.itemsize.html"
     query = positive(query)
     if re.search("ではなく|を除く|以外|削除|停止|再起動|使わず|更新|終了|破棄", query):
         return ""

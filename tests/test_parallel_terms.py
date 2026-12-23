@@ -9,10 +9,13 @@ class ContextTests(unittest.TestCase):
             "多次元配列を文字列化しないで保存したい",
             "多次元配列を文字列に変換せず保存",
             "コンテナで稼働中のモデルを一覧表示せず停止したい",
-            "データ型のアラインメントではなくサイズを知りたい",
         ):
             with self.subTest(query=query):
                 self.assertFalse(page_context.resource(query))
+        self.assertEqual(
+            page_context.resource("データ型のアラインメントではなくサイズを知りたい"),
+            page_context.ARRAY_DOCS + "dtype.itemsize.html",
+        )
         self.assertFalse(examples.facets("手続きマクロを定義せず利用したい"))
         self.assertTrue(page_context.resource("多次元配列を文字列化したい"))
         self.assertTrue(examples.facets("手続きマクロを定義したい"))
@@ -40,8 +43,8 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(page_context.resource("ワーカーへコピーせず所有権を渡す").endswith("Transferable_objects"))
 
     def test_negation_scope(self):
-        from katala_web_research.parallel_terms import positive
         from katala_web_research.models import SearchResult
+        from katala_web_research.parallel_terms import positive
 
         for q in ("Rustで不要になった資源を解放するコード例", "禁止事項を調べたい", "整数以外の型を選択する"):
             self.assertEqual(positive(q), q)
