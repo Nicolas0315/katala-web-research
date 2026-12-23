@@ -53,8 +53,12 @@ def main():
                         sections.add(
                             db, "lesson", heading, examples.PREFIX + name.as_posix(), right + " / " + left, glossary
                         )
-            for family in sections.FAMILIES:
-                count = db.execute(f"SELECT count(*),count(distinct url) FROM {family}").fetchone()
+            for family, sql in (
+                ("lesson", "SELECT count(*),count(distinct url) FROM lesson"),
+                ("reference", "SELECT count(*),count(distinct url) FROM reference"),
+                ("library", "SELECT count(*),count(distinct url) FROM library"),
+            ):
+                count = db.execute(sql).fetchone()
                 if not count[0]:
                     raise ValueError(f"Empty {family}")
                 print(family, count)
