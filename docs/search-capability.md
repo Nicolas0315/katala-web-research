@@ -205,6 +205,8 @@ Search results are volatile. `kwr collect` and `kwr investigate` capture selecte
 - fetched timestamp
 - status/content metadata when available
 
+The built-in HTML text extractor collapses repeated whitespace within each line and drops empty lines. Paragraphs can still appear on separate lines, so the extracted text may differ from the spacing on the original page.
+
 Captured pages are indexed with SQLite FTS5, so later research can use:
 
 ```sh
