@@ -1,7 +1,7 @@
 """Local multilingual Qwen3 pair scorer. Share the constant system instruction only."""
 
 import numpy as np
-from encoding import Encoder
+from encoding import Encoder, Prefix
 
 HEAD = (
     '<|im_start|>system\nDetermine whether the document addresses the user intent. Answer only "yes" or "no".'
@@ -10,22 +10,21 @@ HEAD = (
 TAIL = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
 
-class Prefix:
-    def __init__(self, mx, kv):
-        self.mx = mx
-        self.keys, self.values = kv
-        self.offset = int(self.keys.shape[2])
-
-    def update_and_fetch(self, keys, values):
-        # Read-only prefix: neither requests nor docs are retained across batches.
-        def prepend(prefix, data):
-            shape = (data.shape[0], *prefix.shape[1:])
-            return self.mx.concatenate((self.mx.broadcast_to(prefix, shape), data), axis=2)
-
-        return prepend(self.keys, keys), prepend(self.values, values)
+def query_tokens(tokens, capacity, preserve):
+    """Give long requests room for the final condition while reserving document evidence."""
+    half = capacity // 2
+    if not preserve:
+        return tokens[:half]
+    width = max(half, capacity - 32)
+    if len(tokens) <= width:
+        return tokens
+    front = width // 2
+    return tokens[:front] + tokens[-(width - front) :]
 
 
 class CrossEncoder(Encoder):
+    preserve_conditions = False
+
     def __init__(self, directory):
         super().__init__(directory)
         from mlx_lm.models.cache import KVCache
@@ -55,7 +54,7 @@ class CrossEncoder(Encoder):
             raise ValueError("Invalid pair batch or token budget")
         inputs = []
         for query, doc in pairs:
-            q = self.tokens(" " + query)[: capacity // 2]
+            q = query_tokens(self.tokens(" " + query), capacity, self.preserve_conditions)
             tokens = self.document(doc) if isinstance(doc, str) else doc
             inputs.append(q + tokens[: capacity - len(q)] + self.tail)
         if rows is not None and len(inputs) > rows:

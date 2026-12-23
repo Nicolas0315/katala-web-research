@@ -12,6 +12,35 @@ def instruction(query):
     )
 
 
+class Prefix:
+    def __init__(self, mx, kv):
+        self.mx = mx
+        self.keys, self.values = kv
+        self.offset = int(self.keys.shape[2])
+
+    def update_and_fetch(self, keys, values):
+        # Read-only prefix: neither requests nor docs are retained across batches.
+        def prepend(prefix, data):
+            shape = (data.shape[0], *prefix.shape[1:])
+            return self.mx.concatenate((self.mx.broadcast_to(prefix, shape), data), axis=2)
+
+        return prepend(self.keys, keys), prepend(self.values, values)
+
+
+def query_batches(items, prefix):
+    """Group on individual token counts. Fall back if tokenization crosses the prefix boundary."""
+    batches = {}
+    for i, item in enumerate(items):
+        matched = bool(prefix and len(item) > len(prefix) and item[: len(prefix)] == prefix)
+        skip = len(prefix) if matched else 0
+        width = 64 if len(item) - skip <= 64 else 112 - skip
+        indices, tokens = batches.setdefault((matched, width), ([], []))
+        indices.append(i)
+        tokens.append(item[skip:111] + item[-1:] if len(item) > 112 else item[skip:])
+    for (matched, width), (indices, tokens) in batches.items():
+        yield matched, width, indices, tokens
+
+
 class Encoder:
     def __init__(self, directory):
         # Only MLX is used. Avoid loading PyTorch and its separate OpenMP runtime via Transformers.
@@ -26,6 +55,22 @@ class Encoder:
         self.model = m.model
         self._compiled = None
         self._prefix = None
+        self._constant = []
+
+    def prepare_queries(self):
+        """Precompute keys and values for the constant instruction, excluding its final punctuation."""
+        from mlx_lm.models.cache import KVCache
+
+        mx = self.mx
+        prefix = self.tok.encode(instruction(""))[:-1]
+        if not 1 <= len(prefix) <= 48:
+            raise ValueError("Unsupported instruction length")
+        cache = [KVCache() for _ in self.model.layers]
+        self.model(mx.array([prefix]), cache=cache)
+        values = [Prefix(mx, layer.state) for layer in cache]
+        mx.eval([(p.keys, p.values) for p in values])
+        self._constant = prefix
+        self.prepare_inference(values)
 
     def prepare_inference(self, prefix=None):
         # Capture only immutable weights and the constant instruction (if any).
@@ -52,12 +97,9 @@ class Encoder:
         mx = self.mx
         items = [self.tok.encode(instruction(q)) for q in queries]
         result = [None] * len(items)
-        for lower, width in [(0, 64), (64, 112)]:
-            indices = [i for i, t in enumerate(items) if len(t) > lower and (width == 112 or len(t) <= width)]
-            if not indices:
-                continue
-            tokens = [items[i][: width - 1] + items[i][-1:] if len(items[i]) > width else items[i] for i in indices]
-            v = self.hidden(tokens + [[0]] * (4 - len(tokens)), width).astype(mx.float32)
+        for shared, width, indices, tokens in query_batches(items, self._constant):
+            cache = self._prefix if shared else None
+            v = self.hidden(tokens + [[0]] * (4 - len(tokens)), width, cache).astype(mx.float32)
             matrix = np.asarray(v / mx.maximum(mx.linalg.norm(v, axis=1, keepdims=True), 1e-8))
             for position, i in enumerate(indices):
                 result[i] = matrix[position]

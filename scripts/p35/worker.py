@@ -14,14 +14,19 @@ from pipeline import Pipeline
 from ranking import Request
 
 
-def parse(line):
+def parse(line, *, allow_auto=False):
     if not line.endswith(b"\n"):
         raise ValueError("Truncated request")
     data = json.loads(line)
     if not isinstance(data, dict):
         raise ValueError("Invalid request")
     host, q = data["host"], data["query"]
-    if host not in HOSTS or not isinstance(q, str) or not q.strip() or len(q) > 500:
+    if (
+        (host not in HOSTS and not (allow_auto and host == "auto"))
+        or not isinstance(q, str)
+        or not q.strip()
+        or len(q) > 500
+    ):
         raise ValueError("Invalid search")
     q.encode("utf-8")
     return Request(q, host), data.get("audit") is True
@@ -47,7 +52,7 @@ def serve(model, path):
                     conn.settimeout(0.25)
                     try:
                         with conn.makefile("rb") as stream:
-                            req, debug = parse(stream.readline(65536))
+                            req, debug = parse(stream.readline(65536), allow_auto=model.selector is not None)
                     except (KeyError, ValueError, TypeError, OSError, RecursionError):
                         continue
                     requests.append(req)
@@ -71,7 +76,16 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
     sys.path.insert(0, str(root.parent))
     screen = Path(sys.argv[5]) if len(sys.argv) > 5 else None
-    engine = Pipeline(root, encoder, cross, screen)
+    japanese = Path(sys.argv[6]) if len(sys.argv) > 6 else None
+    engine = Pipeline(
+        root, encoder, cross, screen, adaptive=os.environ.get("KWR_FUSED") == "intent36", japanese=japanese
+    )
     engine.infer([Request("Rustで配列の要素を取り出したい", "doc.rust-lang.org")] * 4)
+    if engine.selector is not None:
+        # Compile all supported comparison shapes before the two-second client deadline applies.
+        for size in range(2, 11, 2):
+            engine.cross.evaluate([("テスト", engine.documents[0])], limit=engine.limit, rows=size)
+        engine.encoder.queries(["配列の要素の扱いについて" * 10])
+        engine.infer([Request("範囲を指定して配列を取り出したい", "auto")])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     serve(engine, socket_path)

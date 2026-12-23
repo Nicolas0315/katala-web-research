@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 from encoding import Encoder
-from evidence import compact, passage
+from evidence import compact, passage, web_description
 
 HOSTS = ("numpy.org", "doc.rust-lang.org", "docs.kernel.org", "docs.docker.com", "developer.mozilla.org")
 VIEWS = {"source": 138, "goals": 96, "combined": 165}
@@ -165,19 +165,6 @@ VIEW_PLANS = {
     "numpy.org": ("base", "merged", "base"),
     "doc.rust-lang.org": ("detail", "merged", "merged"),
 }
-
-
-def web_description(text):
-    # Skip MDN's browser-availability banner when selecting a short pair excerpt.
-    head, mark, tail = text.partition("完全な互換性情報を見る もっと詳しく")
-    if (
-        mark
-        and len(head) <= 250
-        and tail.strip()
-        and ("Baseline" in head or "ベースライン" in head or "利用可能性" in head)
-    ):
-        return tail.strip()
-    return text
 
 
 def view(row, name):

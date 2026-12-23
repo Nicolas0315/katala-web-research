@@ -111,29 +111,42 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     extra: list[SearchResult] = []
     endpoint = os.getenv("KWR_GPU_SOCKET")
     fused = os.getenv("KWR_FUSED")
-    purpose34 = fused in ("purpose34", "intent35")
-    if fused == "intent35" and archive and not external_port:
+    purpose34 = fused in ("purpose34", "intent35", "intent36")
+    if fused in ("intent35", "intent36") and archive and not external_port:
         name = profile(query)[0]
-        if intent_client.eligible(name, query) and not (
-            purpose_rank.indirect(name, query) or api_intent.lookup(name, query)
+        automatic = fused == "intent36" and not name and intent_client.unnamed(query)
+        if automatic or (
+            intent_client.eligible(name, query)
+            and not (purpose_rank.indirect(name, query) or api_intent.lookup(name, query))
         ):
             try:
                 intent_socket = os.environ["KWR_INTENT_SOCKET"]
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    intent_future = pool.submit(intent_client.exchange, intent_socket, name, query)
+
+                def corroborate() -> list[SearchResult]:
                     try:
-                        local = fetch(port, query)
+                        return fetch(port, query)
                     except (OSError, HTTPException, ValueError, KeyError, TypeError):
-                        local = []
                         warnings.append("Local RustXNG unavailable")
-                    selected = intent_client.resolve(archive, name, query, intent_future.result(), local)
+                        return []
+
+                if fused == "intent36":
+                    intent_data = intent_client.exchange(intent_socket, name, query)
+                    local = corroborate() if intent_client.competitive(intent_data) else []
+                else:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        intent_future = pool.submit(intent_client.exchange, intent_socket, name, query)
+                        local = corroborate()
+                        intent_data = intent_future.result()
+                selected = intent_client.resolve(archive, name, query, intent_data, local, source=fused)
                 return dict(
                     queries=[query],
                     external_attempted=False,
                     warnings=warnings,
                     results=[h.to_dict() for h in selected],
                 )
-            except (OSError, ValueError, TypeError, KeyError, OverflowError, sqlite3.Error):
+            except intent_client.Abstained:
+                pass
+            except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError, sqlite3.Error):
                 warnings.append("Intent ranking unavailable")
                 # Preserve the complete legacy search path when the optional model fails.
 
@@ -571,6 +584,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             "selection33",
             "purpose34",
             "intent35",
+            "intent36",
         )
         and archive.is_file()
     ):
@@ -578,7 +592,15 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
             focus.projection(archive)
         else:
             focus.warm(archive)
-            if os.getenv("KWR_FUSED") in ("mart31", "mart31_top5", "leader32", "selection33", "purpose34", "intent35"):
+            if os.getenv("KWR_FUSED") in (
+                "mart31",
+                "mart31_top5",
+                "leader32",
+                "selection33",
+                "purpose34",
+                "intent35",
+                "intent36",
+            ):
                 purpose_index.lookup(archive.resolve(), "")
             if os.getenv("KWR_FUSED") in (
                 "rescue27",
@@ -590,6 +612,7 @@ def serve(port: int, archive: Path | None, external_port: int | None) -> None:
                 "selection33",
                 "purpose34",
                 "intent35",
+                "intent36",
             ):
                 with closing(Archive(archive, read_only=True)) as db:
                     operation_match.numpy_pages(db, "合計")
