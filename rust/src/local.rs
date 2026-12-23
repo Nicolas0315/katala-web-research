@@ -82,6 +82,15 @@ fn find(db: &Connection, msg: &Value) -> Result<Value> {
     }
     Ok(Value::Array(hits))
 }
+static COMPILER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("コンパイラ|警告|最適化レベル|ターゲット指定|コンパイル対象|リンカ").unwrap()
+});
+static EMBEDDED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("マイコン|組み込み機器|ベアメタル|周辺機器|マイクロコントローラ").unwrap()
+});
+static DOCUMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("ドキュメント生成|文書生成|文書コメント|ドキュメントコメント").unwrap()
+});
 static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例|例示|具体例|短いコード|見本|試しに|書き方|練習").unwrap()
 });
@@ -144,6 +153,17 @@ fn rank(m: &Value) -> Result<Value> {
     let strong = SPEC.is_match(query) || LIB.is_match(query) || EXAMPLE.is_match(query);
     let mut scored: Vec<(f64, Value)> = Vec::new();
     let tokens = terms(query);
+    let manual = if COMPILER.is_match(query) {
+        "/rustc/"
+    } else if EMBEDDED.is_match(query) {
+        "/embedded-book/"
+    } else if DOCUMENT.is_match(query) {
+        "/rustdoc/"
+    } else {
+        ""
+    };
+    let implementing = query.contains("実装したい") || query.contains("実装する例");
+
     for (i, h) in extra.iter().enumerate() {
         let title = terms(h["title"].as_str().unwrap_or_default());
         let overlap = tokens
@@ -187,7 +207,17 @@ fn rank(m: &Value) -> Result<Value> {
                     + dense * (if practice { 0.15 } else { 1.0 }))
             + 0.88 / (1.0 + i as f64 * 0.18)
             + 0.05 * overlap.min(8) as f64;
-        scored.push((score, h.clone()));
+        let url = h["url"].as_str().unwrap_or_default();
+        let bonus = if !manual.is_empty() && url.contains(manual) {
+            1.45 + dense
+        } else if implementing && url.contains("/rust-by-example/") {
+            0.65
+        } else if query.contains("仕様") && matches {
+            0.52
+        } else {
+            0.0
+        };
+        scored.push((score + bonus, h.clone()));
     }
     for (i, h) in primary.iter().enumerate() {
         let url = h["url"].as_str().unwrap_or_default();
@@ -292,7 +322,7 @@ fn resolve_rows(db: &Connection, entries: &Value) -> Result<Value> {
         .as_array()
         .ok_or("missing entries")?
         .iter()
-        .take(48)
+        .take(64)
         .enumerate()
     {
         let Some(url) = entry[0]
@@ -323,6 +353,42 @@ fn resolve_rows(db: &Connection, entries: &Value) -> Result<Value> {
     Ok(Value::Array(rows))
 }
 
+// Match the stable Python fusion order, including ties and missing rows.
+fn fuse_rows(entries: &Value, lexical: &Value, rows: Value) -> Result<Value> {
+    let mut scores: Vec<(&str, f64)> = Vec::new();
+    for (i, value) in lexical.as_array().ok_or("bad lexical")?.iter().enumerate() {
+        let url = value.as_str().ok_or("bad url")?;
+        let score = 1.0 / (8 + i / 3) as f64;
+        if let Some(pair) = scores.iter_mut().find(|p| p.0 == url) {
+            pair.1 = score;
+        } else {
+            scores.push((url, score));
+        }
+    }
+    for row in rows.as_array().ok_or("bad rows")? {
+        let i = row[0].as_u64().ok_or("bad index")? as usize;
+        let url = entries[i][0].as_str().ok_or("bad url")?;
+        let score = 1.3 / (8 + i) as f64;
+        if let Some(pair) = scores.iter_mut().find(|p| p.0 == url) {
+            pair.1 += score;
+        } else {
+            scores.push((url, score));
+        }
+    }
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    Ok(json!({"rows":rows,"order":scores.iter().map(|p|p.0).collect::<Vec<_>>()}))
+}
+#[test]
+fn fused_rows_keep_lexical_ties_and_ignore_missing() {
+    let r = fuse_rows(
+        &json!([["b"], ["missing"], ["c"]]),
+        &json!(["a", "b", "d"]),
+        json!([[0], [2]]),
+    )
+    .unwrap();
+    assert_eq!(r["order"], json!(["b", "c", "a", "d"]));
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
@@ -335,7 +401,10 @@ fn main() -> Result<()> {
         for line in lines {
             let m: Value = serde_json::from_str(&line?)?;
             let output = if let Some(entries) = m.get("resolve") {
-                resolve_rows(&db, entries)
+                resolve_rows(&db, entries).and_then(|rows| match m.get("lexical") {
+                    Some(lex) => fuse_rows(entries, lex, rows),
+                    None => Ok(rows),
+                })
             } else if m.get("primary").is_some() {
                 combine(&m)
             } else {

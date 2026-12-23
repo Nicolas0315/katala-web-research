@@ -277,18 +277,21 @@ class Pipeline:
                     semantic = {}
                     counts = {}
                     shortlist = []
+                    # Reserve slots for manuals even when examples dominate.
+                    limits = {"lesson": 16, "reference": 20, "library": 16, "manual": 12}
                     for j in np.argsort(-scores, kind="stable"):
                         family = families[j]
-                        if counts.get(family, 0) >= 16 or urls[j] in semantic:
+                        bucket = "manual" if family == "lesson" and "/rust-by-example/" not in urls[j] else family
+                        if counts.get(bucket, 0) >= limits[bucket] or urls[j] in semantic:
                             continue
-                        counts[family] = counts.get(family, 0) + 1
+                        counts[bucket] = counts.get(bucket, 0) + 1
                         semantic[urls[j]] = [float(scores[j]), family, ids[j]]
-                        if counts[family] <= {"lesson": 4, "reference": 3, "library": 1}[family]:
+                        if counts[bucket] <= {"lesson": 3, "manual": 1, "reference": 3, "library": 1}[bucket]:
                             shortlist.append(j)
-                        if len(semantic) == 48:
+                        if len(semantic) == 64:
                             break
                     query = parallel_terms.positive(requests[i].query)
-                    if need_cross(semantic, os.getenv("KWR_PASSAGE_CROSS", "auto")) and (
+                    if need_cross(semantic, os.getenv("KWR_PASSAGE_CROSS", "off")) and (
                         examples.LANGUAGE.search(query)
                         or examples.kind(query)
                         or any("doc.rust-lang.org/" in h["url"] for h in results[i]["hits"][:2])

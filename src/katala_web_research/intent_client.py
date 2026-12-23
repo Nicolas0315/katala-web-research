@@ -219,9 +219,11 @@ def resolve(
         from . import goal_comparison
 
         goal_comparison.compare(query, hits, goal_comparison.model(archive))
-        if passages:
-            from . import bilingual_sections
+        from . import bilingual_sections
 
+        if bilingual_sections.system_operation(query):
+            hits.sort(key=lambda h: not h.url.startswith("https://docs.kernel.org/"))
+        elif passages:
             if guides:
                 guide_urls = {g.url for g in guides}
                 hits = guides + [h for h in hits if h.url not in guide_urls]

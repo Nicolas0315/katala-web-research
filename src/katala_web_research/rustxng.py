@@ -150,6 +150,7 @@ def _search(query, port, archive, external_port, timing):
             fused == "intent36"
             and name in ("", "rust")
             and not bilingual_sections.data_operation(query)
+            and not bilingual_sections.system_operation(query)
             and (not intent_client.identifiers(query) or intent_client.eligible(name, query))
         ):
             from . import examples
