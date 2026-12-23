@@ -54,9 +54,15 @@ def load(path: Path):
     return {}
 
 
+def main_operation(query):
+    """Separate constraints on secondary actions before interpreting exclusions."""
+    query = re.split("したいが|したいけれど|したい。ただし", query, maxsplit=1)[0]
+    return re.sub("複製せずに?|コピーせずに?", " ", query)
+
+
 def positive(query):
     """Isolate the intended operation after an explicit exclusion."""
     # A negated copy does not negate the owner of a transfer operation.
-    query = re.sub("複製せずに?|コピーせずに?", " ", query)
+    query = main_operation(query)
     parts = re.split(r"ではなく|じゃなく|する代わりに|せずに?|しないで|を除いて|を使わずに?|を除く", query)
-    return parts[-1] if not re.search("しない(?:で|$|よう)|不要|禁止|以外", parts[-1]) else ""
+    return parts[-1] if not re.search("しない(?:で|$|よう)|(?:不要|禁止|以外)(?:です)?[。！]?$", parts[-1]) else ""

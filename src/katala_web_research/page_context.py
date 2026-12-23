@@ -8,7 +8,7 @@ from functools import lru_cache
 from urllib.parse import urljoin
 
 from .models import SearchResult
-from .parallel_terms import positive
+from .parallel_terms import main_operation, positive
 
 CLI = "https://docs.docker.com/reference/cli/docker/"
 KERNEL = "https://docs.kernel.org/"
@@ -203,7 +203,7 @@ def resource(query):
 
 def exclude_rejected(query, hits):
     """Drop an explicitly rejected resource even when retrieved by another channel."""
-    parts = re.split("ではなく|じゃなく|しないで|せず|する代わりに", query, maxsplit=1)
+    parts = re.split("ではなく|じゃなく|しないで|せず|する代わりに", main_operation(query), maxsplit=1)
     if len(parts) != 2:
         return hits
     denied = resource(parts[0])

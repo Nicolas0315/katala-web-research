@@ -38,3 +38,18 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(hits, [good])
         self.assertEqual(good.rank, 1)
         self.assertTrue(page_context.resource("ワーカーへコピーせず所有権を渡す").endswith("Transferable_objects"))
+
+    def test_negation_scope(self):
+        from katala_web_research.parallel_terms import positive
+        from katala_web_research.models import SearchResult
+
+        for q in ("Rustで不要になった資源を解放するコード例", "禁止事項を調べたい", "整数以外の型を選択する"):
+            self.assertEqual(positive(q), q)
+        for q in (
+            "ワーカーへ所有権をコピーせずに転送したい",
+            "多次元配列を文字列化したいがコピーを作成しないで済ませたい",
+        ):
+            url = page_context.resource(q)
+            self.assertTrue(url)
+            h = SearchResult("example", url)
+            self.assertEqual(page_context.exclude_rejected(q, [h]), [h])
