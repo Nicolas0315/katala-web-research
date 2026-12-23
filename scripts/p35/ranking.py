@@ -71,6 +71,9 @@ class Candidates:
 class Shard:
     def __init__(self, host, rows, vectors, indices):
         self.indices = indices
+        from operation_keys import symbols
+
+        self.symbols = symbols(rows, host)
         self.vectors = vectors
         self.goals = Overlap([" ".join(row["intents"]) for row in rows])
         self.source = Overlap([row["title"] + " " + row["summary"][:300] for row in rows])
@@ -87,6 +90,12 @@ class Shard:
         for s in (*sparse, *extra):
             high = proposals(s, 48)
             parts.append(high[s[high] > 0])
+        if extra:
+            from operation_keys import key
+
+            exact = self.symbols.get(key(request.query, request.host))
+            if exact:
+                parts.append(np.asarray(exact, dtype=np.int32))
         ids = np.unique(np.concatenate(parts))
         block = np.column_stack([channel(s[ids]) for s in scores + sparse])
         dense = block[:, 2 : 5 * len(scores) : 5]
