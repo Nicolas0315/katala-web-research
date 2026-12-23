@@ -87,3 +87,36 @@ class GuideTests(unittest.TestCase):
         self.assertFalse(module("スレッドの呼び出し履歴と可変長の配列"))
         self.assertFalse(module("ブラウザで可変長配列を扱う"))
         self.assertEqual(module("不変参照から内部を変更する"), "cell")
+
+    def test_active_writer(self):
+        import sqlite3
+        from contextlib import closing
+
+        from katala_web_research.book_search import chapters
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "index.db"
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("CREATE TABLE pages(url,title,content)")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                self.assertFalse(chapters(db))
+                conn.execute(
+                    "INSERT INTO pages VALUES(?,?,?)",
+                    ("https://doc.rust-lang.org/book/ch01-00-ownership.html", "所有権", "例" * 101),
+                )
+                conn.commit()
+                self.assertEqual(len(chapters(db)), 1)
+                conn.execute("DELETE FROM pages")
+                conn.commit()
+                self.assertFalse(chapters(db))
+
+    def test_scope_before_guides(self):
+        from katala_web_research.rustxng import search
+
+        with (
+            patch.dict("os.environ", {"KWR_FUSED": "intent36"}),
+            patch("katala_web_research.book_search.find", return_value=[]) as find,
+        ):
+            self.assertFalse(search("図書館の本の所有権について学びたい", 1, Path("unused"))["results"])
+            find.assert_not_called()

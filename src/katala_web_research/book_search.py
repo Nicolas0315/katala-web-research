@@ -45,6 +45,12 @@ def _read(path, stamp):
 
 def chapters(archive):
     path = archive.resolve()
+    # Committed changes may still live only in a writer's WAL.
+    try:
+        if path.with_name(path.name + "-wal").stat().st_size:
+            return _read.__wrapped__(path, None)
+    except FileNotFoundError:
+        pass
     s = path.stat()
     return _read(path, (s.st_ino, s.st_mtime_ns, s.st_size))
 

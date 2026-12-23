@@ -128,6 +128,8 @@ def _search(query, port, archive, external_port, timing):
     purpose34 = fused in ("purpose34", "intent35", "intent36")
     if fused in ("intent35", "intent36") and archive and not external_port:
         name = profile(query)[0]
+        if fused == "intent36" and not name and intent_client.out_of_scope(query):
+            return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         if (
             fused == "intent36"
             and name in ("", "rust")
@@ -146,8 +148,6 @@ def _search(query, port, archive, external_port, timing):
                 return dict(
                     queries=[query], external_attempted=False, warnings=[], results=[h.to_dict() for h in guides]
                 )
-        if fused == "intent36" and not name and intent_client.out_of_scope(query):
-            return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         if fused == "intent36" and not name:
             from . import goal_comparison
 
