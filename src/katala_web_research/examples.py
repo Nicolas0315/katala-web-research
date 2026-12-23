@@ -203,6 +203,22 @@ TERMS = {
 }
 
 
+def inline_terms(text):
+    """Read explicit bilingual glosses, ignoring long phrases and code fragments."""
+    for ja, en in re.findall(r"([一-龥ァ-ヶー]{2,14})[ 　]*[（(]([a-zA-Z]{3,24})[）)]", text):
+        yield en.lower(), ja
+    for en, ja in re.findall(r"\b([a-zA-Z]{3,24})[ 　]*[（(]([一-龥ァ-ヶー]{2,14})[）)]", text):
+        yield en.lower(), ja
+
+
+def corpus_terms(db):
+    pairs = defaultdict(set)
+    for (body,) in db.execute("SELECT content FROM pages WHERE url LIKE ?", (PREFIX + "%",)):
+        for en, ja in inline_terms((body or "")[:16000]):
+            pairs[en].add(ja)
+    return {en: next(iter(values)) for en, values in pairs.items() if len(values) == 1}
+
+
 def bilingual(db):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rust_titles'").fetchone():
         return {}
@@ -226,7 +242,7 @@ def _load(path, stamp):
     rows = []
     postings = defaultdict(list)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        terms = bilingual(db)
+        terms = corpus_terms(db) | bilingual(db)
         for url, title, body in db.execute(
             "SELECT url,title,content FROM pages WHERE url LIKE ? ORDER BY url", (ROOT + "%",)
         ):
@@ -307,12 +323,34 @@ TOPICS = {
 }
 
 
+# A concept must include both the subject and a disambiguating operation.
+FACETS = {
+    "variables": ("変数", "再代入|可変性|ローカル"),
+    "procedural": ("手続き型マクロ|手続きマクロ", "定義|作成|実装"),
+    "grammar": ("構文規則|文法規則", "一覧|まとめ"),
+    "divergence": ("式|関数", "発散|戻らない|終えることがない|終了しない"),
+    "names": ("宣言", "名前|名前解決"),
+    "list": ("リスト", "整形|書式"),
+    "output": ("クロージャ", "返す|戻り値|返却"),
+    "constants": ("定数", "グローバル|静的|宣言"),
+    "defaults": ("既定値|デフォルト値", "計算|値がない|未設定"),
+    "hof": ("高階関数", "組み合わ|合計|連結"),
+    "deps": ("プロジェクト|外部ライブラリ", "依存関係|依存先"),
+    "while": ("ループ|繰り返", "真の間|条件が真|条件付き"),
+    "coercion": ("ライフタイム|有効期間", "短い|短く|縮め"),
+}
+
+
+def facets(query):
+    return {k: 3 for k, (subject, action) in FACETS.items() if re.search(subject, query) and re.search(action, query)}
+
+
 def concepts(query):
     if re.search(
         "ブラウザ|コンテナ|カーネル|ドライバ|数値配列|暗号|動画|アニメーション|フォーム|イベント|スタイル|多項式", query
     ):
         return {}
-    found = {}
+    found = facets(query)
     for token, terms in TOPICS.items():
         if token == "attribute" and "属性" not in query:
             continue
@@ -356,6 +394,8 @@ def find(archive, query):
     )
     if request == "reference" and re.search("未定義|言語仕様", query):
         implicit = concepts(query)
+    if request != "library" and not OTHER.search(query):
+        implicit.update(facets(query))
     if request == "library" and not implicit:
         return []
     api = bool(API.search(query))
@@ -364,8 +404,26 @@ def find(archive, query):
         or re.search("ソース.*空白|空白.*文字", query)
         or re.search("メモリ.*安全|クレート.*リンク|構造体.*配置|型.*整列|リンク.*ライブラリ", query)
     )
+    # Allow goals containing multiple independent, chapter-specific Japanese terms.
+    inferred = False
+    if not (implicit or api or spec or LANGUAGE.search(query) or request or OTHER.search(query)):
+        if re.search("ブラウザ|コンテナ|カーネル|デバイス|配列|映像|音声|イベント|画面|要素|サーバー", query):
+            return []
+        rows, postings = index(archive)
+        cues = defaultdict(set)
+        # Overlapping windows within one source term represent a single cue.
+        for term in set(re.findall("[一-龥々ァ-ヶー]{3,}", query)):
+            for word in set(words(term)):
+                hits = postings.get(word, ())
+                if len(hits) > 6 or len(word) < 3:
+                    continue
+                for j, weight in hits:
+                    if weight >= 2.4 and rows[j][0].startswith(PREFIX):
+                        cues[j].add(term)
+        inferred = any(len(group) >= 2 for group in cues.values())
     if not (
-        implicit
+        inferred
+        or implicit
         or LANGUAGE.search(query)
         or api
         or spec
@@ -377,13 +435,13 @@ def find(archive, query):
         )
     ) or OTHER.search(query):
         return []
-    example = request == "lesson"
+    example = inferred or request == "lesson"
     example = example or bool(LESSON.search(query) or re.search("独自.*条件|ジェネリック.*制約", query))
-    if not (example or api or spec or implicit) and re.search(
+    if not (example or api or spec or implicit or inferred) and re.search(
         "一覧|種類|使い分け|選べば|標準機能|標準の|トレイトオブジェクト", query
     ):
         return []
-    if not (example or api or spec or implicit) and not re.search(
+    if not (example or api or spec or implicit or inferred) and not re.search(
         "トレイト|タプル|クロージャ|マクロ|構造体|列挙型|型推論|パターンマッチ|型引数|ライフタイム|束縛|ジェネリック|コンパイル|スコープ|クレート|所有権|借用",
         query,
     ):

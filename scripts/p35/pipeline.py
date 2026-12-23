@@ -259,7 +259,20 @@ class Pipeline:
             if self.japanese is not None:
                 # Keep two runners-up beyond the top five. Bound the Japanese GPU batch.
                 width = 7 if self.selector.views is not None and os.getenv("KWR_SKIP_MULTILINGUAL") == "1" else WIDTH
-                native = self.japanese.screen(queries, ordered, self.localized, width)
+                from paired_screen import confident
+
+                skip = [
+                    width == 7
+                    and os.getenv("KWR_FORCE_SCREEN") != "1"
+                    and confident(g, top[i].ids[0], hints[i], preliminary[i] if preliminary else {}, width)
+                    for i, g in enumerate(ordered)
+                ]
+                active = [i for i, v in enumerate(skip) if not v]
+                native = np.zeros((len(ordered), width), np.float32)
+                if active:
+                    native[active] = self.japanese.screen(
+                        [queries[i] for i in active], [ordered[i] for i in active], self.localized, width
+                    )
                 ordered, hints, screen_logits, agreement = paired_prefix(
                     self.screen,
                     queries,
@@ -337,6 +350,7 @@ class Pipeline:
                     if agreement is not None:
                         pair = [urls[j] for j in group.ids[: self.screen.width]]
                         result["stages"]["paired"] = pair
+                        result["stages"]["native_skipped"] = pair[:1] if skip[i] else []
                         result["stages"]["multilingual"] = pair if multilingual[i] else []
             output.append(result)
         return output

@@ -158,19 +158,56 @@ def support(keys, own, extra, mode):
     return len(direct) + (0 if mode == "body" else 0.6 * len((keys - direct) & extra))
 
 
+# Match both the owning component and an operation. A generic verb alone
+# must never select a component-specific CLI command or array method.
+ARRAY_DOCS = "https://numpy.org/doc/stable/reference/generated/numpy."
+WEB_API = "https://developer.mozilla.org/ja/docs/Web/API/"
+RESOURCES = (
+    ("データ型|型情報", "記述|外部表現", ARRAY_DOCS + "dtype.descr.html"),
+    ("データ型", "メモリ境界|アラインメント", ARRAY_DOCS + "dtype.alignment.html"),
+    ("多次元配列", "文字列に変換|文字列化", ARRAY_DOCS + "array2string.html"),
+    ("マスク付き", "末尾の二軸|最後の二軸|行列を転置", ARRAY_DOCS + "ma.masked_array.mT.html"),
+    ("ルジャンドル", "恒等的にゼロ|零多項式|ゼロ多項式", ARRAY_DOCS + "polynomial.legendre.legzero.html"),
+    ("エージェント", "提供元|プロバイダ", "https://docs.docker.com/ai/docker-agent/providers/overview/"),
+    ("強化.*イメージ", "部品表|構成部品", CLI + "dhi/attestation/sbom/"),
+    ("ツールサーバー", "クライアント.*管理コマンド", CLI + "mcp/client/"),
+    ("外部ツール", "カタログ.*(?:対話|接続)", "https://docs.docker.com/ai/mcp-catalog-and-toolkit/"),
+    ("コンテナ|推論モデル", "稼働中のモデル|実行中のモデル|モデルの稼働状況", CLI + "model/ps/"),
+    ("読み取り専用.*行列", "直列化|シリアライズ", WEB_API + "DOMMatrixReadOnly/toJSON"),
+    ("リンク要素|スタイルシート", "参照元|リファラ", WEB_API + "HTMLLinkElement/referrerPolicy"),
+)
+
+
+def resource(query):
+    if re.search("ではなく|を除く|以外|削除|停止|再起動|使わず", query):
+        return ""
+    for subject, operation, url in RESOURCES:
+        if re.search(subject, query) and re.search(operation, query):
+            return url
+    return ""
+
+
 def find(archive, query):
+    exact = resource(query)
     target = command(query)
     kernel = re.search("ドライバ|カーネル|基本ソフト|端末.*通信", query)
     hits = []
-    if target:
+    if exact or target:
         with closing(sqlite3.connect(archive.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT url,title,substr(content,1,480) FROM pages WHERE url=? AND length(content)>0",
-                (CLI + target + "/",),
+                (exact or CLI + target + "/",),
             ).fetchone()
             if row:
                 hits.append(
-                    SearchResult(url=row[0], title=row[1], snippet=row[2], source="cli-context", score=4, rank=1)
+                    SearchResult(
+                        url=row[0],
+                        title=row[1],
+                        snippet=row[2],
+                        source="resource-context" if exact else "cli-context",
+                        score=4,
+                        rank=1,
+                    )
                 )
     if kernel and os.getenv("KWR_PAGE_CONTEXT") != "0":
         keys = {k for k, v in CONCEPTS.items() if re.search(v, query)}
