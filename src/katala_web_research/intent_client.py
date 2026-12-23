@@ -178,6 +178,10 @@ def resolve(
                 )
             )
     hits.sort(key=lambda h: -h.score)
+    if source == "intent36":
+        from . import goal_comparison
+
+        goal_comparison.compare(query, hits, goal_comparison.model(archive))
     for i, h in enumerate(hits, 1):
         h.rank = i
         h.score = 1.0 / i

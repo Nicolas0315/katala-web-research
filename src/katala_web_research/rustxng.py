@@ -116,6 +116,11 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
         name = profile(query)[0]
         if fused == "intent36" and not name and intent_client.out_of_scope(query):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
+        if fused == "intent36" and not name:
+            from . import goal_comparison
+
+            if goal_comparison.reject(query, goal_comparison.model(archive)):
+                return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         automatic = fused == "intent36" and not name and intent_client.unnamed(query)
         if automatic or (
             intent_client.eligible(name, query)

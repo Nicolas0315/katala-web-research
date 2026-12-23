@@ -33,6 +33,24 @@ OP = {
     "ビット.*左": "bitwise_left_shift",
 }
 LANG = {
+    "コンパイル.*(?:エラーに|失敗させ)": "macro.compile_error",
+    "無条件.*繰り返|条件.*指定せず.*繰り返": "keyword.loop",
+    "モジュール.*(?:取り込|別名で参照)|名前空間.*取り込": "keyword.use",
+    "モジュール.*(?:宣言|定義)": "keyword.mod",
+    "型.*別名.*定義": "keyword.type",
+    "二つの.*(?:等しくな|異なる).*検査": "macro.assert_ne",
+    "実装.*宣言|実装ブロック": "keyword.impl",
+    "参照.*生存期間.*指定": "keyword.static",
+    "文字列.*(?:連結|結合).*コンパイル時|コンパイル時.*文字列.*連結": "macro.concat",
+    "ソース.*行番号|現在の行番号": "macro.line",
+    "ソース.*列番号": "macro.column",
+    "コンパイル時.*環境変数": "macro.env",
+    "コンパイル時.*ファイル.*文字列": "macro.include_str",
+    "コンパイル時.*バイト列": "macro.include_bytes",
+    "到達しない.*(?:示|明示)": "macro.unreachable",
+    "未実装.*(?:示|明示)": "macro.unimplemented",
+    "標準エラー.*改行": "macro.eprintln",
+    "標準出力.*改行.*(?:なし|付けず)": "macro.print",
     "条件.*(?:真|満た).*間.*(?:繰り返|ループ)": "keyword.while",
     "無限ループ": "keyword.loop",
     "繰り返し.*抜け|ループ.*抜け": "keyword.break",
@@ -43,6 +61,7 @@ LANG = {
     "標準.*パス区切り.*文字列": "constant.main_separator_str",
 }
 DOCKER = {
+    "停止|止めたい": "stop",
     "有効期限|残り時間|利用時間.*延長": "ttl",
     "バージョン|版を確認": "version",
     "ログを|ログの": "logs",
@@ -62,6 +81,8 @@ def single(q, rules):
 
 
 def rust_symbol(q):
+    if "符号付き" in q and "符号なし" in q:
+        return ""
     if "外部関数" in q:
         code = single(
             q,
@@ -80,12 +101,15 @@ def rust_symbol(q):
             return "type.c_" + ("u" if "符号なし" in q else "s" if code == "char" and "符号付き" in q else "") + code
     unsigned, signed = "符号なし" in q, "符号付き" in q
     if unsigned != signed:
-        bits = [w for text, w in WIDTHS if text + "ビット" in q]
+        bits = [
+            dict(WIDTHS)[m]
+            for m in re.findall(r"(?<![一二三四五六七八九十百])(" + "|".join(dict(WIDTHS)) + ")ビット", q)
+        ]
         if "ポインタ" in q and ("幅" in q or "サイズ" in q):
             bits.append("size")
         if len(bits) == 1:
             elem = ("u" if unsigned else "i") + bits[0]
-            if re.search("ゼロ.*(?:取ら|許さ|以外|なら)|非ゼロ", q):
+            if re.search("ゼロ.*(?:取ら|許さ|以外|なら|できな|除|禁|拒|含ま|認めな)|非ゼロ", q):
                 return "type.nonzero" + elem
             if re.search("不可分|アトミック|原子的", q):
                 return "type.atomic" + elem
@@ -129,4 +153,38 @@ def matches(query, host, rows):
     if not token:
         return [0.0] * len(rows)
     sep = "." if host == "numpy.org" else "/"
+    if host == "docs.docker.com":
+        return [float(command_match(query, token, r["url"])) for r in rows]
     return [float(r["url"].lower().rstrip("/").removesuffix(".html").endswith(sep + token)) for r in rows]
+
+
+def command_match(q, token, url):
+    if "/reference/cli/" not in url:
+        return False
+    parts = url.split("/reference/cli/", 1)[1].strip("/").split("/")
+    if parts[-1] == "list" and token == "ls":
+        parts[-1] = "ls"
+    if not ("/" + "/".join(parts)).endswith("/" + token):
+        return False
+    if re.search("サンドボックス|隔離.*環境", q):
+        if parts[0] != "sbx":
+            return False
+        if token in ("stop", "start", "ls", "logs", "rm"):
+            subjects = [
+                p
+                for expr, p in (
+                    ("常駐|デーモン", "daemon"),
+                    ("ツール.*サーバー", "mcp"),
+                    ("キット", "kit"),
+                    ("テンプレート", "template"),
+                    ("定期実行", "schedule"),
+                    ("ボリューム", "volume"),
+                )
+                if re.search(expr, q)
+            ]
+            if not subjects:
+                return len(parts) == 2
+            return any(s in parts[:-1] for s in subjects)
+    if "プロファイル" in q and "サーバー" not in q:
+        return len(parts) > 1 and parts[-2] == "profile"
+    return True

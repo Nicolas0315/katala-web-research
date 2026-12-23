@@ -229,6 +229,14 @@ class Router:
         )
         bonus = scope_bonus(query)
         if goals is not None:
+            from operation_keys import key
+
+            if (
+                key(query, "doc.rust-lang.org")
+                and not bonus.any()
+                and re.search("型|ビット|符号|マクロ|予約語|構文|モジュール|コンパイル", query)
+            ):
+                bonus[HOSTS.index("doc.rust-lang.org")] = 7
             return self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
         similarity = peaks @ np.array([20.0, 40.0, 20.0])
         if not bonus.any():
