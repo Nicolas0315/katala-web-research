@@ -33,7 +33,7 @@ _GOAL_END = re.compile(
 
 
 _TECH = re.compile(
-    "推論モデル|コンパイラ|係数|級数|外部ツール|隔離環境|配列|行列|関数|変数|メソッド|スレッド|カーネル|ドライバ|ソケット|コンテナ|イメージ|"
+    "モジュール|型引数|コンパイル単位|電子楽器|基本ソフト|入出力|割り込み|ネットワーク機器|フォーム部品|推論モデル|コンパイラ|係数|級数|外部ツール|隔離環境|配列|行列|関数|変数|メソッド|スレッド|カーネル|ドライバ|ソケット|コンテナ|イメージ|"
     "ネットワーク|ビルド|ブラウザ|イベント|要素|ストリーム|メモリ|ファイル|ポインタ|反復子|"
     "型の|型に|ベクトル|多項式|プロセス|デバイス|ボリューム|オブジェクト|符号化|ビット|"
     "パケット|プログラム|サーバー|文字列|スタイル|ページ内|アプリ|端末|センサー|割り込み"
@@ -71,7 +71,7 @@ def unnamed(query: str) -> bool:
                     r"|送信|受信|制御|読み出し|取り出し|再起動"
                     r"|停止|診断|修正|調整|適用|実装|特定|作製|再開|中断|解析|破棄|参照"
                     r"|試験|構築|記録|処理|照合|登録解除|変更|再配置"
-                    r"|加算|減算|乗算|除算|転置|算定|削除|解除|調査|復号|導出"
+                    r"|宣言|選定|導入|抑制|起動|割り当て|検出|切り替え|解決|利用|指定|計測|記述|作成|確認|加算|減算|乗算|除算|転置|算定|削除|解除|調査|復号|導出"
                     r"|代替|回避|検査|切断|待機"
                     r"|並列化|実行|差し替え|取り消し|保存|取得|計算|検知)[。！？ ]*\Z",
                     query,
@@ -150,9 +150,15 @@ def resolve(
         # The worker returns at most 16 hits. Pad the last block with SQL NULLs.
         for start in range(0, len(urls), 16):
             block = urls[start : start + 16]
-            args = [PREFIX + "%", *block, *([None] * (16 - len(block)))]
+            args = [
+                PREFIX + "ma.%",
+                PREFIX + "lib.scimath.%",
+                PREFIX + "emath.%",
+                *block,
+                *([None] * (16 - len(block))),
+            ]
             for u, title, snippet, body in db.conn.execute(
-                "SELECT url,title,substr(content,1,480),CASE WHEN url LIKE ? THEN content END "
+                "SELECT url,title,substr(content,1,480),CASE WHEN url LIKE ? OR url LIKE ? OR url LIKE ? THEN content END "
                 "FROM pages WHERE url IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 args,
             ):

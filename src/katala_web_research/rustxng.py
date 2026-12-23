@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection, HTTPException
@@ -137,14 +138,27 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
                         return []
 
                 if fused == "intent36":
+                    sent = time.perf_counter()
                     intent_data = intent_client.exchange(intent_socket, name, query)
+                    received = time.perf_counter()
                     local = corroborate() if intent_client.competitive(intent_data) else []
                 else:
                     with ThreadPoolExecutor(max_workers=1) as pool:
                         intent_future = pool.submit(intent_client.exchange, intent_socket, name, query)
                         local = corroborate()
                         intent_data = intent_future.result()
+                resolving = time.perf_counter()
                 selected = intent_client.resolve(archive, name, query, intent_data, local, source=fused)
+                if fused == "intent36" and os.getenv("KWR_TIMINGS") == "1" and selected and "timing_ms" in intent_data:
+                    timing = intent_data["timing_ms"]
+                    selected[0].metadata["timing_ms"] = {
+                        **timing,
+                        "socket_and_queue": max(
+                            0.0, (received - sent) * 1000 - timing["batch_wait"] - timing["inference"]
+                        ),
+                        "local": (resolving - received) * 1000,
+                        "archive_and_order": (time.perf_counter() - resolving) * 1000,
+                    }
                 return dict(
                     queries=[query],
                     external_attempted=False,

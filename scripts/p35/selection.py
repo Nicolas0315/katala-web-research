@@ -190,6 +190,10 @@ class Selector:
                 # Distinguish opposite operations before cutting to 16 and again during screening.
                 if self.views:
                     bias = 0.7 * np.asarray(contrast(plan.request.query, host, rows))
+                    if host == "docs.kernel.org":
+                        from role_pair import role
+
+                        bias += 0.8 * np.asarray([role(plan.request.query, row["url"]) for row in rows])
                     if host == "docs.docker.com":
                         bias += path_bonus(plan.request.query, rows)
                     else:

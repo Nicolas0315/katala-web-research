@@ -135,7 +135,7 @@ def scope_bonus(query):
     indicators = (
         "ルジャンドル|ラゲール|エルミート|チェビシェフ|レコード配列|多項式|級数|三角関数|正弦|余弦|正接|多次元配列|マスク配列|構造化配列|配列の要素|配列の形状|係数の配列|行列式",
         "不可分に|符号付き.*ビット整数|型別名|型の別名|可変な参照|所有権|借用|反復子|トレイト|可変参照|イテレータ|クロージャ",
-        "割り込みコントローラ|仮想マシン|入出力機器|カーネル|デバイスドライバ|起動パラメータ|ファイルシステムのマウント|デバイスマッパー|ブロックデバイス",
+        "入力機器.*レポート|電子楽器.*演奏|利用者空間|タッチパネル.*指|組み込み音声|電源管理|割り込みコントローラ|仮想マシン|入出力機器|カーネル|デバイスドライバ|起動パラメータ|ファイルシステムのマウント|デバイスマッパー|ブロックデバイス",
         "隔離作業環境|永続ボリューム|デスクトップ版|コンテナ|イメージ[をの]ビルド|ビルドキャッシュ|イメージの脆弱性",
         "スタイル宣言|スタイルシート|描画用のキャンバス|ウェブページ|ブラウザ|サービスワーカー|ウェブアプリ|イベントリスナー|オブジェクトストア",
     )
@@ -241,10 +241,18 @@ class Router:
             if (
                 key(query, "doc.rust-lang.org")
                 and not bonus.any()
-                and re.search("型|ビット|符号|マクロ|予約語|構文|モジュール|コンパイル", query)
+                and re.search(
+                    "型|ビット|符号|マクロ|予約語|構文|モジュール|コンパイル|定数|束縛|トレイト|他言語|戻り値|デバッグ",
+                    query,
+                )
             ):
                 bonus[HOSTS.index("doc.rust-lang.org")] = 7
             routes = self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
+            if len(routes) == 1 and re.search(
+                "入力機器.*レポート|タッチパネル|音声機器|割り込み|周辺機器|デバイス|利用者空間|カーネル", query
+            ):
+                if routes[0][0] != "docs.kernel.org":
+                    return [routes[0], ("docs.kernel.org", 2.0)]
             if branch and routes and not any(host == "docs.docker.com" for host, _ in routes):
                 return [routes[0], ("docs.docker.com", 2.0)]
             return routes

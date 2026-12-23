@@ -117,6 +117,9 @@ class Pipeline:
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
             raise ValueError("Ranking configuration mismatch")
         self.index = Index.load(root, encoder.name)
+        from role_pair import load
+
+        self.pair_weights = load(root / "roles.json") if adaptive else None
         self.encoder = Encoder(encoder)
         self.cross = CrossEncoder(cross)
         if adaptive:
@@ -313,6 +316,11 @@ class Pipeline:
                 )
                 for j in order
             ]
+            if plans and self.pair_weights:
+                from role_pair import rerank
+
+                pair = [self.index.rows[group.ids[j]] for j in order[:2]]
+                rerank(requests[i].query, hits, pair, self.pair_weights)
             result = {"hits": hits}
             if plans:
                 result["mode"] = "intent36"
@@ -356,7 +364,9 @@ class Pipeline:
                     count = comparisons(decision, agreement[i], expanded=self.selector.views is not None)
                     if self.selector.views is not None and os.getenv("KWR_ALLOW_THIRD") != "1":
                         # Revisit close seconds even when the two lightweight scores agree.
-                        count = 2 if decision[0] - decision[1] < 0.5 else min(2, count)
+                        count = min(2, count)
+                        if not agreement[i] and decision[0] - decision[1] < 0.75:
+                            count = 2
                 if count:
                     active.append(i)
                     groups.append(Candidates(g.ids[:count], g.x[:count]))
