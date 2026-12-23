@@ -110,7 +110,10 @@ def reject(query, data):
     if not data or not re.search("[ぁ-ん]", query):
         return False
     # Defer specific technical requests to the worker's passage-based scope check.
-    if re.search("コンパイラ|静的検査|推論モデル|多項式|級数|デバイスドライバ|型別名|コンテナイメージ", query):
+    if re.search(
+        "型引数|コンパイル単位|モジュール.*宣言|基本ソフト.*定数|電子楽器.*演奏|独自.*フォーム部品|コンパイラ|静的検査|推論モデル|多項式|級数|デバイスドライバ|型別名|コンテナイメージ",
+        query,
+    ):
         return False
     weights = data["scope"]
     scores = [weights[g] for g in grams(query) if g in weights]

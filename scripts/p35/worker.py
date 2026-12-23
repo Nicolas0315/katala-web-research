@@ -42,30 +42,40 @@ def serve(model, path):
                 connections = []
                 requests = []
                 audit = []
+                arrivals = []
                 deadline = 0.0
                 for n in range(4):
                     if n and not select.select([server], [], [], max(0.0, deadline - time.perf_counter()))[0]:
                         break
                     conn = stack.enter_context(server.accept()[0])
+                    arrival = time.perf_counter()
                     if not n:
-                        deadline = time.perf_counter() + 0.0015
+                        deadline = arrival + 0.0025
                     conn.settimeout(0.25)
                     try:
                         with conn.makefile("rb") as stream:
                             req, debug = parse(stream.readline(65536), allow_auto=model.selector is not None)
                     except (KeyError, ValueError, TypeError, OSError, RecursionError):
                         continue
+                    arrivals.append(arrival)
                     requests.append(req)
                     audit.append(debug)
                     connections.append(conn)
                 if not requests:
                     continue
                 try:
+                    started = time.perf_counter()
                     results = model.infer(requests, audit)
+                    completed = time.perf_counter()
                 except (ValueError, KeyError, RuntimeError, TypeError, OverflowError):
                     # Close this batch. The caller can still use the original local path.
                     continue
-                for conn, answer in zip(connections, results, strict=True):
+                for conn, answer, arrival in zip(connections, results, arrivals, strict=True):
+                    if os.getenv("KWR_TIMINGS") == "1" and answer.get("hits"):
+                        answer["timing_ms"] = {
+                            "batch_wait": (started - arrival) * 1000,
+                            "inference": (completed - started) * 1000,
+                        }
                     with suppress(OSError):
                         conn.sendall(json.dumps(answer, ensure_ascii=False, allow_nan=False).encode() + b"\n")
 

@@ -33,6 +33,20 @@ OP = {
     "ビット.*左": "bitwise_left_shift",
 }
 LANG = {
+    "型引数.*(?:制約|境界).*(?:まとめ|後|末尾)|ジェネリック.*制約.*まとめ": "keyword.where",
+    "コンパイル単位.*(?:ルート|起点)|クレート.*ルート": "keyword.crate",
+    "外部.*関数.*宣言|他言語.*関数.*呼び": "keyword.extern",
+    "明示的.*キャスト|型.*キャスト": "keyword.as",
+    "トレイトオブジェクト.*(?:動的|実行時)": "keyword.dyn",
+    "戻り値.*(?:捨て|無視).*警告": "attribute.must_use",
+    "関数を定義|関数を宣言": "keyword.fn",
+    "基本ソフト.*(?:名|定数)|オペレーティングシステム.*名前": "constant.os",
+    "所有権.*(?:移さず|移動せず).*借用": "primitive.reference",
+    "列挙型を定義|列挙型を宣言": "keyword.enum",
+    "変数を宣言|変数.*束縛": "keyword.let",
+    "条件.*分岐|条件付き.*実行": "keyword.if",
+    "トレイトを定義|トレイトを宣言": "keyword.trait",
+    "複数.*パターン.*分岐": "keyword.match",
     "コンパイル.*(?:エラーに|失敗させ)": "macro.compile_error",
     "無条件.*繰り返|条件.*指定せず.*繰り返": "keyword.loop",
     "モジュール.*(?:取り込|別名で参照)|名前空間.*取り込": "keyword.use",
@@ -120,7 +134,10 @@ def rust_symbol(q):
     constant = single(q, FLOAT)
     if constant:
         return "constant." + constant
-    return single(q, LANG)
+    token = single(q, LANG)
+    if token == "macro.assert_matches" and re.search("デバッグ|開発時のみ", q):
+        return "macro.debug_assert_matches"
+    return token
 
 
 def key(query, host):
