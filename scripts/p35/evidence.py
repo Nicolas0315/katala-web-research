@@ -199,3 +199,16 @@ if __name__ == "__main__":
             for k in ("creator", "parent", "example")
         },
     )
+
+
+def web_description(text):
+    # Skip MDN's browser-availability banner when selecting a short pair excerpt.
+    head, mark, tail = text.partition("完全な互換性情報を見る もっと詳しく")
+    if (
+        mark
+        and len(head) <= 250
+        and tail.strip()
+        and ("Baseline" in head or "ベースライン" in head or "利用可能性" in head)
+    ):
+        return tail.strip()
+    return text

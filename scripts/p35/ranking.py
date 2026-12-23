@@ -14,6 +14,15 @@ def best(values, count):
     return np.argsort(-values, kind="stable")[:count]
 
 
+def proposals(values, count):
+    """Unordered top set for a later sorted union. Preserve first occurrence at the boundary."""
+    if len(values) <= count:
+        return np.arange(len(values))
+    cutoff = np.partition(values, -count)[-count]
+    high = np.flatnonzero(values > cutoff)
+    return np.concatenate((high, np.flatnonzero(values == cutoff)[: count - len(high)]))
+
+
 def relative(values):
     """Features relative to this request, without mixing unrelated score scales."""
     order = best(values, len(values))
@@ -68,13 +77,15 @@ class Shard:
         self.attributes = Attributes(host, rows)
 
     def retrieve(self, request, embedding):
+        return self.from_scores(request, [m @ embedding for m in self.vectors])
+
+    def from_scores(self, request, scores, extra=()):
         words = grams(request.query)
-        scores = [m @ embedding for m in self.vectors]
         sparse = [self.goals.scores(words), self.source.scores(words)]
         # Do not fill sparse lists with arbitrary zero-score pages.
-        parts = [best(s, 128) for s in scores]
-        for s in sparse:
-            high = best(s, 48)
+        parts = [proposals(s, 128) for s in scores]
+        for s in (*sparse, *extra):
+            high = proposals(s, 48)
             parts.append(high[s[high] > 0])
         ids = np.unique(np.concatenate(parts))
         block = np.column_stack([channel(s[ids]) for s in scores + sparse])

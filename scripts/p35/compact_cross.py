@@ -55,6 +55,7 @@ class CompactReranker:
         os.environ["TOKENIZERS_PARALLELISM"] = "false"
         from transformers import AutoTokenizer
 
+        self.width = SCREEN
         self.tok = AutoTokenizer.from_pretrained(str(path.resolve()), local_files_only=True)
         params = mx.load(str(path / "model.safetensors"))
 
@@ -129,7 +130,10 @@ class CompactReranker:
         cells.extend([[0, 2] + [1] * (limit - 2)] * (capacity - len(cells)))
         return np.asarray(cells, dtype="int32")
 
-    def encode(self, ids, w=None):
+    def pool_last(self):
+        self.inference = mx.compile(lambda ids: self.encode(ids, pool_only=True))
+
+    def encode(self, ids, w=None, *, pool_only=False):
         if w is None:
             w = self.weights
 
@@ -143,11 +147,14 @@ class CompactReranker:
         a, p, t = self.tables
         x = norm(a[ids] + t + p[:n], w["start"])
         mask = mx.where(ids == 1, mx.array(-1e4, x.dtype), mx.array(0, x.dtype))[:, None, None, :]
-        for layer in w["blocks"]:
+        for index, layer in enumerate(w["blocks"]):
             fused = linear(x, layer["qkv"]).reshape(b, n, 3, 12, 32).transpose(2, 0, 3, 1, 4)
             q, k, v = fused[0], fused[1], fused[2]
             h = mx.fast.scaled_dot_product_attention(q, k, v, scale=32**-0.5, mask=mask)
             h = h.transpose(0, 2, 1, 3).reshape(b, n, -1)
+            # All positions supplied attention. Only the first feeds the classifier.
+            if pool_only and index + 1 == len(w["blocks"]):
+                h, x = h[:, :1], x[:, :1]
             x = norm(x + linear(h, layer["out"]), layer["norm"])
             x = norm(x + linear(nn.gelu(linear(x, layer["wide"])), layer["narrow"]), layer["end"])
         y = mx.tanh(linear(x[:, 0], w["dense"]))
@@ -155,8 +162,15 @@ class CompactReranker:
         return score
 
     def screen(self, queries, groups, docs):
-        batch = self.batch(queries, [[docs[j] for j in g.ids[:SCREEN]] for g in groups], LIMIT, capacity=4 * SCREEN)
-        z = np.asarray(self.inference(mx.array(batch)))[: len(queries) * SCREEN]
+        batch = self.batch(
+            queries,
+            [[docs[j] for j in g.ids[: self.width]] for g in groups],
+            LIMIT,
+            # Keep the matrix shape fixed. A 6-row batch uses a different half-precision
+            # reduction from a 12-row batch and can flip close scores for the same query.
+            capacity=4 * self.width,
+        )
+        z = np.asarray(self.inference(mx.array(batch)))[: len(queries) * self.width]
         if not np.isfinite(z).all():
             raise ValueError("Nonfinite screening score")
-        return z.reshape(len(queries), SCREEN)
+        return z.reshape(len(queries), self.width)

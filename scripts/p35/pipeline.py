@@ -34,7 +34,7 @@ def adjustments(ids, bonus):
     return np.array([bonus.get(j, 0.0) for j in ids])
 
 
-def prioritize(requests, groups, rows, bonus=None):
+def prioritize(requests, groups, rows, bonus=None, *, conditions=None):
     # Apply the same explicit conditions at training and serving. Optional extra scores are used only at inference.
     output = []
     orders = []
@@ -42,7 +42,11 @@ def prioritize(requests, groups, rows, bonus=None):
     for i, (request, group) in enumerate(zip(requests, groups, strict=True)):
         if len(group.ids) < WIDTH:
             raise ValueError("Too few candidates for intent ranking")
-        prefs = np.asarray(preferences(request.query, request.host, [rows[j] for j in group.ids[:WIDTH]]))
+        prefs = (
+            conditions[i]
+            if conditions is not None
+            else np.asarray(preferences(request.query, request.host, [rows[j] for j in group.ids[:WIDTH]]))
+        )
         bonus0 = adjustments(group.ids[:WIDTH], bonus[i]) if bonus else 0.0
         order = best(group.x[:WIDTH, -5] + prefs + bonus0, WIDTH)
         take = np.r_[order, WIDTH : len(group.ids)]
@@ -56,7 +60,7 @@ def heads(groups, k):
     return [Candidates(g.ids[:k], g.x[:k]) for g in groups]
 
 
-def screen_shortlist(groups, hints, scores, bonus=None):
+def screen_shortlist(groups, hints, scores, bonus=None, *, weight=0.3):
     """Reorder only the screened prefix. Realign all evidence with the new order."""
     out, aligned, extra = [], [], []
     for i, (g, bias, value) in enumerate(zip(groups, hints, scores, strict=True)):
@@ -64,15 +68,47 @@ def screen_shortlist(groups, hints, scores, bonus=None):
         if n > len(bias) or len(bias) > len(g.ids) or n < 2 or not np.isfinite(value).all():
             raise ValueError("Invalid screening result")
         bonus0 = adjustments(g.ids[:n], bonus[i]) if bonus else 0.0
-        ix = best(g.x[:n, -5] + bias[:n] + 0.3 * value + bonus0, n)
+        ix = best(g.x[:n, -5] + bias[:n] + weight * value + bonus0, n)
         out.append(Candidates(np.concatenate([g.ids[ix], g.ids[n:]]), np.concatenate([g.x[ix], g.x[n:]])))
         aligned.append(np.concatenate([bias[ix], bias[n:]]))
         extra.append(value[ix])
     return out, np.stack(aligned), np.stack(extra)
 
 
+def paired_prefix(model, queries, groups, hints, preliminary, native, summaries, *, fast=False, used=None):
+    """Keep the multilingual comparison for small margins or a change of leader."""
+    from paired_screen import combine
+
+    weights = (0.35, 0.30) if fast else (0.5, 0.4)
+    # The old winner can disappear from the multilingual shortlist entirely.
+    before = hints
+    ordered, hints, native = screen_shortlist(groups, hints, native, preliminary, weight=weights[0])
+    n = model.width
+    chosen = []
+    for i, g in enumerate(ordered):
+        run = True
+        if fast:
+            evidence = preliminary[i] if preliminary else {}
+            original = groups[i]
+            k = len(native[i])
+            prior = original.x[:k, -5] + before[i, :k] + adjustments(original.ids[:k], evidence)
+            leader = original.ids[np.argmax(prior)]
+            estimate = g.x[:2, -5] + hints[i, :2] + adjustments(g.ids[:2], evidence) + weights[0] * native[i, :2]
+            run = bool(leader != g.ids[0] or estimate[0] - estimate[1] < 3.0)
+        if used is not None:
+            used.append(run)
+        if run:
+            chosen.append(i)
+    multi = np.zeros((len(groups), n), np.float32)
+    if chosen:
+        multi[chosen] = model.screen([queries[i] for i in chosen], [ordered[i] for i in chosen], summaries)
+    combined, agreed = combine(ordered, hints[:, :n], preliminary, multi, native[:, :n], weights=weights)
+    ranked, aligned, scores = screen_shortlist(ordered, hints, combined, preliminary, weight=1.0)
+    return ranked, aligned, scores, agreed
+
+
 class Pipeline:
-    def __init__(self, root, encoder, cross, screen=None):
+    def __init__(self, root, encoder, cross, screen=None, *, adaptive=False, japanese=None):
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -80,7 +116,11 @@ class Pipeline:
         self.index = Index.load(root, encoder.name)
         self.encoder = Encoder(encoder)
         self.cross = CrossEncoder(cross)
-        self.encoder.prepare_inference()
+        if adaptive:
+            self.encoder.prepare_queries()
+            self.cross.preserve_conditions = True
+        else:
+            self.encoder.prepare_inference()
         self.cross.prepare_inference(self.cross.prefix)
         self.documents = [self.cross.document(paired(r)) for r in self.index.rows]
         self.k = spec["k"]
@@ -123,52 +163,205 @@ class Pipeline:
                 raise ValueError("Ranking model mismatch")
             self.models[key] = lgb.Booster(model_file=str(path))
 
+        self.japanese = None
+        self.selector = None
+        self.screen_weight = 0.3
+        if adaptive:
+            from selection import Selector
+
+            if self.screen is None or self.k != 2:
+                raise ValueError("Adaptive ranking requires screening and a two-candidate base model")
+            self.selector = Selector(
+                root, self.index, spec, expanded=japanese is not None and (root / "expanded").exists()
+            )
+            self.screen.width = WIDTH
+            self.screen_weight = 0.4
+        if japanese is not None:
+            from japanese_rank import load
+            from other_scope import load as remaining_pages
+            from paired_screen import description as localized
+
+            if self.selector is None or self.selector.detail is None or self.selector.detail.profile is None:
+                raise ValueError("Paired screening requires adaptive ranking with passage profiles")
+            self.japanese = load(root, japanese)
+            self.selector.router.competitors = remaining_pages(root, self.selector.detail.width)
+            if self.selector.views:
+                from operation_views import screening_text
+
+                self.screen.width = 3
+                self.screen.pool_last()
+                self.japanese.pool_last()
+                self.localized = [
+                    self.japanese.tokens(screening_text(row, text, view))[:96]
+                    for row, text, view in zip(
+                        self.index.rows, self.selector.detail.texts, self.selector.views.entries, strict=True
+                    )
+                ]
+            else:
+                self.localized = [
+                    self.japanese.tokens(localized(row, text))[:96]
+                    for row, text in zip(self.index.rows, self.selector.detail.texts, strict=True)
+                ]
+                self.screen.width = 4
+            self.screen_weight = 1.0
+
     def infer(self, requests, audit=None):
         embeddings = self.encoder.queries([r.query for r in requests])
-        pools = [self.index.retrieve(r, e) for r, e in zip(requests, embeddings, strict=True)]
-        kept = shortlist(self.models["pool"], pools, 64)
-        top = shortlist(self.models["short"], kept, 16)
-        extra = preliminary = None
-        if self.purposes is not None:
+        if self.selector is None:
+            return self.rank(requests, embeddings, audit)
+        plans = self.selector.plan(requests, embeddings)
+        active = [i for i, p in enumerate(plans) if p is not None]
+        results = [{"abstained": True, "hits": []} for _ in requests]
+        if active:
+            live = [plans[i] for i in active]
+            ranked = self.rank(
+                [p.request for p in live], embeddings[active], [audit[i] for i in active] if audit else None, live
+            )
+            for i, result in zip(active, ranked, strict=True):
+                results[i] = result
+        return results
+
+    def rank(self, requests, embeddings, audit, plans=None):
+        pools = (
+            [p.pool for p in plans]
+            if plans
+            else [self.index.retrieve(r, e) for r, e in zip(requests, embeddings, strict=True)]
+        )
+        kept = self.selector.retain(plans, self.models["pool"]) if plans else shortlist(self.models["pool"], pools, 64)
+        extra = preliminary = conditions = None
+        if plans:
+            top = self.selector.reduce(plans, kept, self.models["short"])
+            conditions, extra, preliminary = zip(
+                *(
+                    self.selector.hints(p, g.ids[:WIDTH], e, self.purposes, paired=self.japanese is not None)
+                    for p, g, e in zip(plans, top, embeddings, strict=True)
+                ),
+                strict=True,
+            )
+        else:
+            top = shortlist(self.models["short"], kept, 16)
+        if not plans and self.purposes is not None:
             extra = [self.purposes.compare(g.ids[:WIDTH], e) for g, e in zip(top, embeddings, strict=True)]
             preliminary = [self.purposes.preliminary(x) for x in extra]
-        ordered, orders, prefs = prioritize(requests, top, self.index.rows, preliminary)
+        ordered, orders, prefs = prioritize(requests, top, self.index.rows, preliminary, conditions=conditions)
         hints = np.take_along_axis(prefs, orders, axis=1)
-        screen_logits = None
+        screen_logits = agreement = None
+        multilingual = []
         screening = ordered
         if self.screen is not None:
-            scores = self.screen.screen([r.query for r in requests], ordered, self.summaries)
-            ordered, hints, screen_logits = screen_shortlist(ordered, hints, scores, preliminary)
-        groups = heads(ordered, self.k)
-        logits, hidden = cross_scores(self.cross, requests, groups, self.documents, self.limit)
-        offsets = hidden @ self.weights
-        scores = predict(self.models["first"], augment(groups, logits))
+            queries = [r.query for r in requests]
+            if self.japanese is not None:
+                native = self.japanese.screen(queries, ordered, self.localized, WIDTH)
+                ordered, hints, screen_logits, agreement = paired_prefix(
+                    self.screen,
+                    queries,
+                    ordered,
+                    hints,
+                    preliminary,
+                    native,
+                    self.summaries,
+                    fast=self.selector.views is not None,
+                    used=multilingual,
+                )
+            else:
+                scores = self.screen.screen(queries, ordered, self.summaries)
+                ordered, hints, screen_logits = screen_shortlist(
+                    ordered, hints, scores, preliminary, weight=self.screen_weight
+                )
+        scores, logits, offsets = self.compare(
+            requests, top, screening, ordered, hints, screen_logits, preliminary, agreement
+        )
         output = []
         urls = self.index.urls
         for i, (group, s, z) in enumerate(zip(ordered, scores, logits, strict=True)):
-            value = group.x[: self.k, -5] + 0.25 * s + 0.5 * z + 4 * hints[i, : self.k] + 1.2 * offsets[i]
-            if screen_logits is not None:
-                value += 0.5 * screen_logits[i, : self.k]
-            if extra:
-                value += adjustments(group.ids[: self.k], extra[i])
+            if agreement is not None:
+                # Retain both screeners' support, including when the final model disagrees.
+                n = len(z)
+                expanded = self.selector.views is not None
+                prior = (
+                    group.x[:n, -5]
+                    + (hints[i, :n] if expanded else 2 * hints[i, :n])
+                    + screen_logits[i, :n]
+                    + adjustments(group.ids[:n], preliminary[i])
+                )
+                if expanded:
+                    from paired_screen import finalize
+
+                    value = finalize(prior, z, offsets[i])
+                else:
+                    value = prior + 0.4 * z + 0.3 * offsets[i]
+            else:
+                value = group.x[: len(s), -5] + 0.25 * s + 0.5 * z + 4 * hints[i, : len(s)] + 1.2 * offsets[i]
+                if screen_logits is not None:
+                    value += 0.5 * screen_logits[i, : len(s)]
+                if extra:
+                    value += adjustments(group.ids[: len(s)], extra[i])
             if not np.isfinite(value).all():
                 raise ValueError("Invalid rank")
             order = [*best(value, len(s)), *range(len(s), len(group.ids))]
+            floor = float(value.min()) if len(value) else 0.0
             hits = [
                 dict(
                     url=urls[group.ids[j]],
-                    score=float(value[j]) if j < len(s) else float(value.min() - j),
+                    score=float(value[j]) if j < len(s) else floor - j,
                     logit=float(z[j]) if j < len(s) else None,
                 )
                 for j in order
             ]
             result = {"hits": hits}
+            if plans:
+                result["mode"] = "intent36"
             if audit and audit[i]:
+                if plans:
+                    result["routes"] = plans[i].margins
                 result["stages"] = {
                     name: [urls[j] for j in rows.ids]
                     for name, rows in (("pool", pools[i]), ("kept", kept[i]), ("top", group), ("raw", top[i]))
                 }
                 if screen_logits is not None:
-                    result["stages"]["screen"] = [urls[j] for j in screening[i].ids[: screen_logits.shape[1]]]
+                    n = WIDTH if agreement is not None else screen_logits.shape[1]
+                    result["stages"]["screen"] = [urls[j] for j in screening[i].ids[:n]]
+                    if agreement is not None:
+                        pair = [urls[j] for j in group.ids[: self.screen.width]]
+                        result["stages"]["paired"] = pair
+                        result["stages"]["multilingual"] = pair if multilingual[i] else []
             output.append(result)
         return output
+
+    def compare(self, requests, top, screening, ordered, hints, screen_logits, preliminary, agreement):
+        """Run the expensive model only on selected requests and restore batch order."""
+        if self.selector is not None:
+            from selection import budget, final_scores
+
+            groups = []
+            active = []
+            for i, g in enumerate(ordered):
+                decision = (
+                    g.x[:3, -5]
+                    + hints[i, :3]
+                    + self.screen_weight * screen_logits[i, :3]
+                    + adjustments(g.ids[:3], preliminary[i])
+                )
+                if agreement is None:
+                    agreed = top[i].ids[0] == screening[i].ids[0] == g.ids[0]
+                    count = budget(decision, self.k, agreed=agreed)
+                else:
+                    from paired_screen import comparisons
+
+                    count = comparisons(decision, agreement[i], expanded=self.selector.views is not None)
+                if count:
+                    active.append(i)
+                    groups.append(Candidates(g.ids[:count], g.x[:count]))
+            empty = np.empty(0, np.float32)
+            scores, logits, offsets = ([empty] * len(ordered) for _ in range(3))
+            if active:
+                z, hidden = final_scores(self.cross, [requests[i] for i in active], groups, self.documents, self.limit)
+                predicted = predict(self.models["first"], augment(groups, z)) if agreement is None else z
+                for i, score, logit, h in zip(active, predicted, z, hidden, strict=True):
+                    scores[i], logits[i], offsets[i] = score, logit, h @ self.weights
+        else:
+            groups = heads(ordered, self.k)
+            logits, hidden = cross_scores(self.cross, requests, groups, self.documents, self.limit)
+            offsets = hidden @ self.weights
+            scores = predict(self.models["first"], augment(groups, logits))
+        return scores, logits, offsets
