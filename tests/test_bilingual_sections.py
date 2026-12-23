@@ -57,6 +57,7 @@ class SectionTests(unittest.TestCase):
         from contextlib import closing
         from pathlib import Path
         from tempfile import TemporaryDirectory
+
         from katala_web_research import bilingual_sections as sections
 
         with TemporaryDirectory() as d:
@@ -72,6 +73,7 @@ class SectionTests(unittest.TestCase):
 
     def test_closed_worker_falls_back(self):
         from unittest.mock import Mock, patch
+
         from katala_web_research import native_sections as native
 
         child = Mock()
