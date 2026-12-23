@@ -365,7 +365,7 @@ class Pipeline:
                     if self.selector.views is not None and os.getenv("KWR_ALLOW_THIRD") != "1":
                         # Revisit close seconds even when the two lightweight scores agree.
                         count = min(2, count)
-                        if not agreement[i] and decision[0] - decision[1] < 0.75:
+                        if decision[0] - decision[1] < (0.32 if agreement[i] else 0.75):
                             count = 2
                 if count:
                     active.append(i)

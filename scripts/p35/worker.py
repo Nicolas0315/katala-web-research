@@ -36,7 +36,7 @@ def batch_window(adaptive, idle):
     # Let returning clients rejoin a busy batch instead of splitting GPU passes.
     if not adaptive:
         return 0.0025
-    return 0.004 if idle < 0.005 else 0.0015
+    return 0.0035 if idle < 0.005 else 0.0015
 
 
 def serve(model, path):
@@ -58,7 +58,8 @@ def serve(model, path):
                     conn = stack.enter_context(server.accept()[0])
                     arrival = time.perf_counter()
                     if not n:
-                        deadline = arrival + batch_window(model.selector is not None, arrival - completed)
+                        window = batch_window(model.selector is not None, arrival - completed)
+                        deadline = arrival + window
                     conn.settimeout(0.25)
                     try:
                         with conn.makefile("rb") as stream:
@@ -81,6 +82,8 @@ def serve(model, path):
                 for conn, answer, arrival in zip(connections, results, arrivals, strict=True):
                     if os.getenv("KWR_TIMINGS") == "1" and answer.get("hits"):
                         answer["timing_ms"] = {
+                            "batch_size": len(requests),
+                            "window_ms": 1000 * window,
                             "batch_wait": (started - arrival) * 1000,
                             "inference": (completed - started) * 1000,
                         }
