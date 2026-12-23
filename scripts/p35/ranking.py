@@ -56,7 +56,6 @@ class Candidates:
     def select(self, scores, count):
         if len(self.ids) != len(scores) or not np.isfinite(scores).all():
             raise ValueError("Invalid scores")
-        order = best(scores, count)
         if count == 64 and len(self.ids) > count:
             # Keep the leading source, generated and combined passages even when
             # the fitted ranker prefers a different family of pages.
@@ -65,6 +64,8 @@ class Candidates:
             keep = full[protected[full]][:count]
             keep = np.r_[keep, full[~protected[full]][: count - len(keep)]]
             order = keep[best(scores[keep], count)]
+        else:
+            order = best(scores, count)
         return Candidates(self.ids[order], np.column_stack([self.x[order], relative(scores[order])]).astype(np.float32))
 
 
@@ -91,11 +92,15 @@ class Shard:
     def retrieve(self, request, embedding):
         return self.from_scores(request, [m @ embedding for m in self.vectors])
 
-    def from_scores(self, request, scores, extra=()):
+    def from_scores(self, request, scores, extra=(), *, lexical=None):
         words = grams(request.query)
         sparse = [self.goals.scores(words), self.source.scores(words)]
         # Do not fill sparse lists with arbitrary zero-score pages.
         parts = [proposals(s, 128) for s in scores]
+        if lexical is not None:
+            weights = lexical[self.indices]
+            high = proposals(weights, 24)
+            parts.append(high[weights[high] > 0])
         for s in (*sparse, *extra):
             high = proposals(s, 48)
             parts.append(high[s[high] > 0])

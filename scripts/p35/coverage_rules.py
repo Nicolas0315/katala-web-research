@@ -4,6 +4,23 @@ import re
 from functools import lru_cache
 
 MODULES = {
+    "collections/vec_deque": "両端.*キュー|リングバッファ.*(?:追加|取り出)",
+    "collections/hash_map": "ハッシュ(?:表|マップ).*キー.*値|キー.*値.*ハッシュ表",
+    "collections/hash_set": "ハッシュ(?:表|化).*集合|集合.*ハッシュ表",
+    "collections/btree_set": "木構造.*順序.*集合|順序.*集合.*木構造",
+    "collections/linked_list": "双方向.*連結リスト|連結リスト.*両端",
+    "sync/atomic": "(?:スレッド|共有).*(?:不可分|アトミック)|原子的.*(?:更新|操作)",
+    "boxed": "ヒープ.*(?:所有|単独).*ポインタ|ヒープ.*ポインタ.*所有",
+    "option": "値.*(?:ない場合|存在しな|何もない).*型|省略可能な値",
+    "result": "成功.*失敗.*(?:戻り値|型)|戻り値.*成功.*失敗",
+    "string": "可変長.*文字列.*所有|所有.*可変長.*文字列",
+    "borrow": "借用.*所有.*変換|所有.*借用.*切り替",
+    "range/legacy": "(?!.*(?:新し|置き換))(?:以前|古い|従来).*範囲型",
+    "range": "範囲型.*置き換|(?:新しい|置き換え).*範囲型",
+    "io/prelude": "入出力.*(?:一括|まとめて|一度に).*(?:取り込|インポート)",
+    "ffi/c_str": "(?:ヌル|ゼロ).*終端.*文字列|終端.*ヌル.*文字列",
+    "ffi/os_str": "基本ソフト.*文字列.*(?:所有|借用)",
+    "os/fd": "ファイル記述子.*(?:借用|所有)",
     "process": "子プロセス|外部コマンド.*起動|プロセス.*終了状態",
     "thread": "スレッド.*(?:生成|起動|待機|合流|終了を待)",
     "vec": "可変長.*配列|配列.*可変長|ヒープ.*連続.*要素",
@@ -22,10 +39,10 @@ MODULES = {
     "fs": "ファイル.*ディレクトリ.*操作|ファイルシステム.*操作",
     "path": "ファイルパス.*(?:操作|組み立|分解)|パス.*構成要素",
     "net": "ネットワーク.*ソケット.*通信|ソケット.*ネットワーク",
-    "time": "経過時間.*計測|時刻.*時間間隔",
+    "time": "経過時間.*時刻|時刻.*経過時間|経過時間.*計測|時刻.*時間間隔",
     "collections": "コレクション.*使い分け|データ構造.*選択",
     "iter": "反復子.*(?:変換|組み合わせ|組み合わ)|イテレータ.*連結",
-    "fmt": "書式.*指定.*出力|書式指定.*構文",
+    "fmt": "書式指定.*文法|書式.*指定.*出力|書式指定.*構文",
     "mem": "型.*サイズ.*アラインメント|メモリ.*配置.*調べ",
     "ptr": "生ポインタ.*(?:読み書き|操作)",
     "ffi": "他言語.*(?:データ|文字列).*標準|他言語.*相互運用|外部関数.*文字列",
@@ -58,6 +75,11 @@ RULES = (
 # Explicit API families are shared by routing, retrieval and ranking.
 ACTIONS = {
     "developer.mozilla.org": (
+        ("(?:独自|カスタム)プロパティ.*登録", "/css/registerproperty_static"),
+        ("要素.*タイムライン.*(?:終点|終了)", "/viewtimeline/endoffset"),
+        ("バックグラウンド同期.*イベント.*タグ", "/syncevent/tag"),
+        ("マウス.*(?:表示領域|ビューポート).*上端|マウス.*縦座標.*ビューポート", "/mouseevent/clienty"),
+        ("ベクター.*(?:曲線|パス).*文字.*間隔", "/svgtextpathelement/spacing"),
         ("非同期通信.*(?:時間.*上限|タイムアウト)", "/xmlhttprequest/timeout"),
         ("クリック.*(?:発生|ことにする)|プログラム.*クリック.*(?:実行|させ|したこと)", "/htmlelement/click"),
         ("ワーカー.*寿命.*イベント.*(?:作|生成)", "/extendableevent/extendableevent"),
@@ -71,6 +93,11 @@ ACTIONS = {
         ("直接通信.*接続.*状態", "/rtcpeerconnection/connectionstate"),
     ),
     "docs.docker.com": (
+        ("エージェント.*(?:計算専用|計算機|電卓)", "/tools/calculator"),
+        ("エージェント.*リンク.*開", "/tools/open-url"),
+        ("(?:複数.*イメージ|一括).*ビルド.*設定ファイル", "/build/bake/reference"),
+        ("隔離.*ネットワーク.*(?:規則|ルール).*(?:取り除|削除)", "/policy/rm/network"),
+        ("推論モデル.*(?:実行基盤|ランナー).*停止", "/model/stop-runner"),
         ("隔離.*(?:ファイル|ディレクトリ).*コピー", "/sbx/cp"),
         ("隔離環境.*常駐プロセス", "/sbx/daemon"),
         ("脆弱性.*連携.*(?:種類|一覧)", "/scout/integration/list"),
@@ -94,11 +121,15 @@ ACTIONS = {
 }
 
 
+_ACTIONS = [(host, re.compile(expr), suffix) for host, rules in ACTIONS.items() for expr, suffix in rules]
+_MODULES = [(name, re.compile(expr)) for name, expr in MODULES.items()]
+
+
 @lru_cache(maxsize=128)
 def action(q):
     if re.search("ではなく|せず|以外|代わりに|しない", q):
         return None
-    found = [(host, suffix) for host, rules in ACTIONS.items() for expr, suffix in rules if re.search(expr, q)]
+    found = [(host, suffix) for host, expr, suffix in _ACTIONS if expr.search(q)]
     return found[0] if len(found) == 1 else None
 
 
@@ -118,7 +149,7 @@ def targets(rows, host):
 def module(q):
     if re.search("ではなく|以外|せず|カーネル|ブラウザ|コンテナ", q):
         return ""
-    found = [k for k, v in MODULES.items() if re.search(v, q)]
+    found = [k for k, v in _MODULES if v.search(q)]
     return found[0] if len(found) == 1 else ""
 
 
