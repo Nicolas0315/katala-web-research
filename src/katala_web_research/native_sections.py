@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import threading
+from contextlib import suppress
 
 _lock = threading.RLock()
 _child = None
@@ -16,13 +17,27 @@ def close():
     global _child
     with _lock:
         if _child:
-            _child.stdin.close()
-            _child.wait()
+            with suppress(OSError):
+                _child.stdin.close()
+            try:
+                _child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                _child.kill()
+                _child.wait()
             _child.stdout.close()
             _child = None
 
 
 def request(path=None, **payload):
+    with _lock:
+        try:
+            return _request(path, payload)
+        except (OSError, ValueError):
+            close()
+            return None
+
+
+def _request(path, payload):
     global _child, _key
     binary = os.getenv("KWR_SECTION_BINARY")
     if not binary or not os.path.isabs(binary):
@@ -37,13 +52,11 @@ def request(path=None, **payload):
                     [binary, "sections", str(path.resolve())],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
-                    text=True,
-                    encoding="utf8",
                 )
                 _key = key
         if not _child:
             return None
-        _child.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        _child.stdin.write((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
         _child.stdin.flush()
         line = _child.stdout.readline()
         if not line:

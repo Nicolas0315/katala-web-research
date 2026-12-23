@@ -115,7 +115,13 @@ class Pipeline:
         self.sections = None
         if (root / "sections.npz").is_file():
             with np.load(root / "sections.npz", allow_pickle=False) as data:
-                self.sections = data["vectors"], data["urls"].tolist()
+                if {"ids", "families"} <= set(data.files):
+                    self.sections = (
+                        data["vectors"],
+                        data["urls"].tolist(),
+                        data["families"].tolist(),
+                        data["ids"].tolist(),
+                    )
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -230,11 +236,11 @@ class Pipeline:
             for i, result in zip(active, ranked, strict=True):
                 results[i] = result
             if self.sections is not None:
-                vectors, urls = self.sections
+                vectors, urls, families, ids = self.sections
                 for i, scores in zip(active, embeddings[active] @ vectors.T, strict=True):
                     semantic = {}
                     for j in np.argsort(-scores, kind="stable"):
-                        semantic.setdefault(urls[j], float(scores[j]))
+                        semantic.setdefault(urls[j], [float(scores[j]), families[j], ids[j]])
                         if len(semantic) == 12:
                             break
                     results[i]["semantic"] = semantic

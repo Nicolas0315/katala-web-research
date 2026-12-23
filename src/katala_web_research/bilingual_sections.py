@@ -130,36 +130,20 @@ def rerank(archive, hits, semantic):
     rows = {h.url: h for h in hits}
     path = archive.with_name(archive.name + ".sections")
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        for i, url in enumerate(sorted(semantic, key=semantic.get, reverse=True)[:12]):
-            if not url.startswith(examples.ROOT):
+        statements = {
+            "reference": "SELECT title,body FROM reference WHERE rowid=? AND url=?",
+            "lesson": "SELECT title,body FROM lesson WHERE rowid=? AND url=?",
+            "library": "SELECT title,body FROM library WHERE rowid=? AND url=?",
+        }
+        for i, (url, entry) in enumerate(list(semantic.items())[:12]):
+            if not url.startswith(examples.ROOT) or not isinstance(entry, list) or len(entry) != 3:
                 continue
-            if url not in rows:
-                if "/reference/" in url:
-                    family, sql = "reference", "SELECT title,body FROM reference WHERE rowid=?"
-                elif "/std/" in url:
-                    family, sql = "library", "SELECT title,body FROM library WHERE rowid=?"
-                else:
-                    family, sql = "lesson", "SELECT title,body FROM lesson WHERE rowid=?"
-                lookup = section_ids(path, path.stat().st_mtime_ns)
-                if (family, url) not in lookup:
-                    continue
-                row = db.execute(sql, (lookup[family, url],)).fetchone()
-                if not row:
-                    continue
-                rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=semantic[url])
+            score, family, rid = entry
+            if family not in statements or not isinstance(rid, int):
+                continue
+            row = db.execute(statements[family], (rid, url)).fetchone()
+            if not row:
+                continue
+            rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=score)
             scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
     return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)
-
-
-@lru_cache(maxsize=4)
-def section_ids(path, stamp):
-    ids = {}
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        for family, sql in (
-            ("reference", "SELECT rowid,url FROM reference"),
-            ("library", "SELECT rowid,url FROM library"),
-            ("lesson", "SELECT rowid,url FROM lesson"),
-        ):
-            for rid, url in db.execute(sql):
-                ids.setdefault((family, url), rid)
-    return ids

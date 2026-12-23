@@ -51,3 +51,33 @@ class SectionTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertFalse(page_context.resource(text))
+
+    def test_semantic_passage_is_bound_to_row_and_url(self):
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from katala_web_research import bilingual_sections as sections
+
+        with TemporaryDirectory() as d:
+            archive = Path(d) / "archive"
+            url = "https://doc.rust-lang.org/rust-by-example/ja/asm.html"
+            with closing(sqlite3.connect(str(archive) + ".sections")) as db, db:
+                sections.initialize(db)
+                for title in ("先頭", "オプション"):
+                    sections.add(db, "lesson", title, url, "関数", {})
+            lexical = sections.find(archive, "関数")
+            self.assertEqual(sections.rerank(archive, lexical, {url: [0.9, "lesson", 2]})[0].title, "オプション")
+            self.assertFalse(sections.rerank(archive, [], {url + "x": [0.9, "lesson", 2]}))
+
+    def test_closed_worker_falls_back(self):
+        from unittest.mock import Mock, patch
+        from katala_web_research import native_sections as native
+
+        child = Mock()
+        child.stdin.write.side_effect = BrokenPipeError
+        child.stdin.close.side_effect = BrokenPipeError
+        with patch.object(native, "_child", child), patch.dict("os.environ", KWR_SECTION_BINARY="/opt/kwr-local"):
+            self.assertIsNone(native.request(primary=[]))
+            self.assertIsNone(native._child)
+            child.wait.assert_called_once()
