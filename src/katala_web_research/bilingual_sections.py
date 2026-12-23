@@ -52,10 +52,18 @@ def vocabulary(path, stamp):
     return parallel_terms.load(path)
 
 
+def data_operation(query):
+    return bool(
+        re.search("レコード型|構造化配列|配列スカラー|マスク配列|欠損値|多次元配列", query)
+        and not re.search("Rust|トレイト|借用|ライフタイム|コンパイラ", query, re.I)
+    )
+
+
 def eligible(archive, query):
     query = parallel_terms.positive(query)
     return bool(
-        SIGNAL.search(query)
+        not data_operation(query)
+        and SIGNAL.search(query)
         and not examples.OTHER.search(query)
         and archive.with_name(archive.name + ".sections").is_file()
     )
@@ -97,9 +105,7 @@ def find(archive, query):
 def combine(query, primary, extra):
     if not extra:
         return primary
-    if re.search("レコード型|構造化配列|配列スカラー|マスク配列|欠損値", query) and not re.search(
-        "Rust|トレイト|借用|ライフタイム|コンパイラ", query, re.I
-    ):
+    if data_operation(query):
         return primary
     style = examples.kind(query)
     if not style and re.search(
