@@ -27,13 +27,13 @@ class Prefix:
         return prepend(self.keys, keys), prepend(self.values, values)
 
 
-def query_batches(items, prefix):
+def query_batches(items, prefix, *, short_width=64):
     """Group on individual token counts. Fall back if tokenization crosses the prefix boundary."""
     batches = {}
     for i, item in enumerate(items):
         matched = bool(prefix and len(item) > len(prefix) and item[: len(prefix)] == prefix)
         skip = len(prefix) if matched else 0
-        width = 64 if len(item) - skip <= 64 else 112 - skip
+        width = short_width if len(item) - skip <= short_width else 112 - skip
         indices, tokens = batches.setdefault((matched, width), ([], []))
         indices.append(i)
         tokens.append(item[skip:111] + item[-1:] if len(item) > 112 else item[skip:])
@@ -97,7 +97,7 @@ class Encoder:
         mx = self.mx
         items = [self.tok.encode(instruction(q)) for q in queries]
         result = [None] * len(items)
-        for shared, width, indices, tokens in query_batches(items, self._constant):
+        for shared, width, indices, tokens in query_batches(items, self._constant, short_width=48):
             cache = self._prefix if shared else None
             v = self.hidden(tokens + [[0]] * (4 - len(tokens)), width, cache).astype(mx.float32)
             matrix = np.asarray(v / mx.maximum(mx.linalg.norm(v, axis=1, keepdims=True), 1e-8))

@@ -27,6 +27,9 @@ class EncodingTests(unittest.TestCase):
         self.assertEqual(first(query_batches([longer], [1, 2])), (True, 110, longer[2:]))
         self.assertEqual(first(query_batches([short], [])), (False, 64, short))
         self.assertEqual(short, [1, 2, 4, 7])
+        compact = list(query_batches([short, [1, 2] + [8] * 49], [1, 2], short_width=48))
+        self.assertEqual(first(compact), (True, 48, [4, 7]))
+        self.assertEqual(compact[1][3][0], [8] * 49)
 
     def test_long_prompt_preserves_last_token(self):
         with patch.object(sys, "path", [str(HERE), *sys.path]):
