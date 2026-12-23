@@ -52,13 +52,20 @@ def vocabulary(path, stamp):
     return parallel_terms.load(path)
 
 
-def find(archive, query):
+def eligible(archive, query):
     query = parallel_terms.positive(query)
-    if not SIGNAL.search(query) or examples.OTHER.search(query):
+    return bool(
+        SIGNAL.search(query)
+        and not examples.OTHER.search(query)
+        and archive.with_name(archive.name + ".sections").is_file()
+    )
+
+
+def find(archive, query):
+    if not eligible(archive, query):
         return []
+    query = parallel_terms.positive(query)
     path = archive.with_name(archive.name + ".sections")
-    if not path.is_file():
-        return []
     lex = archive.with_name(archive.name + ".parallel.json")
     keys = set()
     if lex.is_file():

@@ -133,6 +133,7 @@ def _search(query, port, archive, external_port, timing):
         from . import bilingual_sections, page_context
 
         reserved = []
+        section_eligible = False
 
         context = []
         if fused == "intent36" and not name and intent_client.unnamed(query):
@@ -165,7 +166,9 @@ def _search(query, port, archive, external_port, timing):
             except (OSError, sqlite3.Error):
                 pass
             try:
-                reserved = bilingual_sections.find(archive, query)
+                section_eligible = bilingual_sections.eligible(archive, query)
+                if section_eligible:
+                    reserved = bilingual_sections.find(archive, query)
             except (OSError, sqlite3.Error):
                 pass
             if timing is not None:
@@ -211,7 +214,7 @@ def _search(query, port, archive, external_port, timing):
                     selected = examples.merge(guides, selected)
                 if context:
                     selected = page_context.combine(selected, context)
-                if reserved:
+                if section_eligible:
                     reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}))
                     selected = bilingual_sections.combine(query, selected, reserved)
                 if automatic:

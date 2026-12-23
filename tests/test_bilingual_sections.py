@@ -67,6 +67,9 @@ class SectionTests(unittest.TestCase):
                 sections.initialize(db)
                 for title in ("先頭", "オプション"):
                     sections.add(db, "lesson", title, url, "関数", {})
+            self.assertTrue(sections.eligible(archive, "トレイトの実装例"))
+            self.assertFalse(sections.find(archive, "トレイトの実装例"))
+            self.assertEqual(sections.rerank(archive, [], {url: [0.9, "lesson", 2]})[0].title, "オプション")
             lexical = sections.find(archive, "関数")
             self.assertEqual(sections.rerank(archive, lexical, {url: [0.9, "lesson", 2]})[0].title, "オプション")
             self.assertFalse(sections.rerank(archive, [], {url + "x": [0.9, "lesson", 2]}))
