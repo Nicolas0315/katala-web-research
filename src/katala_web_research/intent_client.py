@@ -139,6 +139,8 @@ def resolve(
     local: list[SearchResult] | None = None,
     *,
     source: str = "intent35",
+    passages: list[SearchResult] | None = None,
+    guides: list[SearchResult] | None = None,
 ) -> list[SearchResult]:
     if data.get("mode", "intent35") != source or (not key and source != "intent36"):
         raise ValueError("Unexpected intent worker version")
@@ -217,6 +219,13 @@ def resolve(
         from . import goal_comparison
 
         goal_comparison.compare(query, hits, goal_comparison.model(archive))
+        if passages:
+            from . import bilingual_sections
+
+            if guides:
+                guide_urls = {g.url for g in guides}
+                hits = guides + [h for h in hits if h.url not in guide_urls]
+            hits = bilingual_sections.combine(query, hits, passages)
     for i, h in enumerate(hits, 1):
         h.rank = i
         h.score = 1.0 / i

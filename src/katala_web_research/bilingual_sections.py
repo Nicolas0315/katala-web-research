@@ -1,0 +1,177 @@
+"""Local paragraph search with independent candidate budgets per documentation family."""
+
+import os
+import re
+import sqlite3
+from contextlib import closing
+from functools import lru_cache
+
+from . import examples, native_sections, parallel_terms
+from .models import SearchResult
+
+FAMILIES = ("lesson", "reference", "library")
+SIGNAL = re.compile(
+    "列挙型|所有権|借用|コンパイル|コンパイラ|トレイト|マクロ|ジェネリック|型引数|型推論|構造体|クロージャ|ライフタイム|スコープ|束縛|戻り値|関数|変数|型変換|型の|引数|タプル|イテレータ|反復子|スレッド|パターン|分岐|文字列|整数|配列|エラー|言語仕様|ソースコード|標準ライブラリ|メモリ|パニック|モジュール|クレート|コンストラクタ|ポインタ|ビルド|実行時|コンパイル時|言語上|文法|構文|リテラル|識別子|フィールド|属性|宣言|パスの解決|コンパイルエラー|定数|暗黙の|静的な|演算子|式の|型を|型に|型で|型と|型が|型へ|可変参照|プリミティブ|制御フロー|無名関数|型付け|代入式|数値型|列挙子|共用体|名前空間"
+)
+
+
+def terms(text):
+    return set(examples.words(text)) | set(re.findall("[a-z]{3,}", text.lower()))
+
+
+def initialize(db):
+    db.execute("CREATE VIRTUAL TABLE lesson USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)")
+    db.execute(
+        "CREATE VIRTUAL TABLE reference USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)"
+    )
+    db.execute("CREATE VIRTUAL TABLE library USING fts5(title UNINDEXED,url UNINDEXED,body UNINDEXED,heading,content)")
+
+
+def add(db, family, title, url, body, glossary):
+    if family not in FAMILIES:
+        raise ValueError(family)
+
+    def expand(text):
+        tokens = terms(text)
+        for token in tuple(tokens):
+            if token in glossary:
+                tokens.update(examples.words(glossary[token]))
+        return " ".join(sorted(tokens))
+
+    slug = url.rsplit("/", 1)[-1].removesuffix(".html")
+    insert = {
+        "lesson": "INSERT INTO lesson VALUES(?,?,?,?,?)",
+        "reference": "INSERT INTO reference VALUES(?,?,?,?,?)",
+        "library": "INSERT INTO library VALUES(?,?,?,?,?)",
+    }
+    db.execute(insert[family], (title, url, body[:600], expand(title + " " + slug), expand(body)))
+
+
+@lru_cache(maxsize=4)
+def vocabulary(path, stamp):
+    return parallel_terms.load(path)
+
+
+def data_operation(query):
+    return bool(
+        re.search("レコード型|構造化配列|配列スカラー|マスク配列|欠損値|多次元配列", query)
+        and not re.search("Rust|トレイト|借用|ライフタイム|コンパイラ", query, re.I)
+    )
+
+
+def eligible(archive, query):
+    query = parallel_terms.positive(query)
+    return bool(
+        not data_operation(query)
+        and SIGNAL.search(query)
+        and not examples.OTHER.search(query)
+        and archive.with_name(archive.name + ".sections").is_file()
+    )
+
+
+def find(archive, query):
+    if not eligible(archive, query):
+        return []
+    query = parallel_terms.positive(query)
+    path = archive.with_name(archive.name + ".sections")
+    lex = archive.with_name(archive.name + ".parallel.json")
+    dictionary = vocabulary(lex, lex.stat().st_mtime_ns) if lex.is_file() else {}
+    native = native_sections.request(path, query=query, keys=[], dictionary=dictionary)
+    if native is not None:
+        return [SearchResult(**row) for row in native]
+    keys = terms(query)
+    keys.update(k for k, v in dictionary.items() if any(w in query for w in v.split()))
+    if not keys:
+        return []
+    match = " OR ".join('"' + k + '"' for k in sorted(keys, key=lambda t: (-len(t), t))[:48])
+    groups = []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        for family in FAMILIES:
+            hits = {}
+            sql = {
+                "lesson": "SELECT title,url,body,-bm25(lesson,0,0,0,2,1) FROM lesson WHERE lesson MATCH ? ORDER BY 4 DESC,rowid",
+                "reference": "SELECT title,url,body,-bm25(reference,0,0,0,2,1) FROM reference WHERE reference MATCH ? ORDER BY 4 DESC,rowid",
+                "library": "SELECT title,url,body,-bm25(library,0,0,0,2,1) FROM library WHERE library MATCH ? ORDER BY 4 DESC,rowid",
+            }[family]
+            for title, url, body, score in db.execute(sql, (match,)):
+                hits.setdefault(url, SearchResult(title, url, body, source="section-" + family, score=score))
+                if len(hits) == 8:
+                    break
+            groups.append(list(hits.values()))
+    # Scores from differently sized corpora are not comparable.
+    return [group[i] for i in range(8) for group in groups if len(group) > i]
+
+
+def combine(query, primary, extra):
+    if not extra:
+        return primary
+    if data_operation(query):
+        return primary
+    style = examples.kind(query)
+    if not style and re.search(
+        "トレイト|ジェネリック|列挙型|クロージャ|借用|タプル|ライフタイム|イテレータ|構造体|コンパイル|マクロ", query
+    ):
+        style = "lesson"
+    rust = any(h.url.startswith(examples.ROOT) for h in primary[:2])
+    if not style and re.search("文法|構文|リテラル|言語仕様|共用体|型の定義|列挙子|キーワード|識別子", query):
+        style = "reference"
+    if (
+        not rust
+        and not examples.LANGUAGE.search(query)
+        and not re.search("文法|言語仕様|構文|リテラル|共用体|列挙子", query)
+    ):
+        return primary
+    if not style and not rust:
+        return primary
+    if not style:
+        style = "library" if "/std/" in primary[0].url else "lesson"
+    if os.getenv("KWR_SECTION_BINARY"):
+        native = native_sections.request(
+            query=parallel_terms.positive(query),
+            primary=[h.to_dict() for h in primary],
+            extra=[h.to_dict() for h in extra],
+            style=style,
+            rust=rust,
+        )
+        if native is not None:
+            return [SearchResult(**row) for row in native]
+    targeted = [h for h in extra if h.source == "section-" + style]
+    # Protect the two leaders. Promote supporting evidence for a weak specialist tail.
+    slots = 2 if not rust else 4
+    result = []
+    seen = set()
+    for h in primary[:slots] + targeted[:2] + primary[slots:] + extra:
+        if h.url not in seen:
+            seen.add(h.url)
+            h.rank = len(result) + 1
+            result.append(h)
+        if len(result) == 5:
+            break
+    return result
+
+
+def rerank(archive, hits, semantic):
+    """Fuse independent passage rankings, retrieving only local rows by URL."""
+    if not semantic:
+        return hits
+    scores = {h.url: 1 / (8 + i // 3) for i, h in enumerate(hits)}
+    rows = {h.url: h for h in hits}
+    path = archive.with_name(archive.name + ".sections")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        statements = {
+            "reference": "SELECT title,body FROM reference WHERE rowid=? AND url=?",
+            "lesson": "SELECT title,body FROM lesson WHERE rowid=? AND url=?",
+            "library": "SELECT title,body FROM library WHERE rowid=? AND url=?",
+        }
+        for i, (url, entry) in enumerate(list(semantic.items())[:48]):
+            if not url.startswith(examples.ROOT) or not isinstance(entry, list) or len(entry) != 3:
+                continue
+            score, family, rid = entry
+            if family not in statements or not isinstance(rid, int):
+                continue
+            row = db.execute(statements[family], (rid, url)).fetchone()
+            if not row:
+                continue
+            rows[url] = SearchResult(row[0], url, row[1], source="section-" + family, score=score)
+            scores[url] = scores.get(url, 0) + 1.3 / (8 + i)
+    return sorted(rows.values(), key=lambda h: scores[h.url], reverse=True)

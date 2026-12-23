@@ -112,6 +112,16 @@ def paired_prefix(model, queries, groups, hints, preliminary, native, summaries,
 
 class Pipeline:
     def __init__(self, root, encoder, cross, screen=None, *, adaptive=False, japanese=None):
+        self.sections = None
+        if (root / "sections.npz").is_file():
+            with np.load(root / "sections.npz", allow_pickle=False) as data:
+                if {"ids", "families"} <= set(data.files):
+                    self.sections = (
+                        data["vectors"],
+                        data["urls"].tolist(),
+                        data["families"].tolist(),
+                        data["ids"].tolist(),
+                    )
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -225,6 +235,20 @@ class Pipeline:
             )
             for i, result in zip(active, ranked, strict=True):
                 results[i] = result
+            if self.sections is not None:
+                vectors, urls, families, ids = self.sections
+                for i, scores in zip(active, embeddings[active] @ vectors.T, strict=True):
+                    semantic = {}
+                    counts = {}
+                    for j in np.argsort(-scores, kind="stable"):
+                        family = families[j]
+                        if counts.get(family, 0) >= 16 or urls[j] in semantic:
+                            continue
+                        counts[family] = counts.get(family, 0) + 1
+                        semantic.setdefault(urls[j], [float(scores[j]), families[j], ids[j]])
+                        if len(semantic) == 48:
+                            break
+                    results[i]["semantic"] = semantic
         return results
 
     def rank(self, requests, embeddings, audit, plans=None):
