@@ -36,7 +36,7 @@ ACTIONS = (
 
 def command(query):
     if re.search(
-        "画面で|管理画面|画面から|使わず|ではなく|以外|戻す|戻し|初期状態|初期化|リセット|変更|復元|削除|停止|再起動|更新|追加|登録|切り替",
+        "画面上|消去|消す|消したい|画面で|管理画面|画面から|使わず|ではなく|以外|戻す|戻し|初期状態|初期化|リセット|変更|復元|削除|停止|再起動|更新|追加|登録|切り替",
         query,
     ):
         return ""
@@ -51,6 +51,19 @@ def command(query):
 
 # Translation cues for the Sphinx sources and kernel-doc identifiers.
 CONCEPTS = {
+    "shadow": "影の変数|シャドウ変数",
+    "patch": "修正|パッチ",
+    "enablement": "有効化|有効に",
+    "sound": "サウンド|音声",
+    "controller": "制御器|コントローラ",
+    "report": "レポート",
+    "event": "イベント",
+    "display": "表示装置|ディスプレイ",
+    "clock": "クロック",
+    "bus": "バス",
+    "management": "管理",
+    "debug": "デバッグ",
+    "monitor": "監視",
     "timings": "タイミング",
     "platform": "プラットフォーム",
     "kunit": "単体テスト",
@@ -98,7 +111,14 @@ CONCEPTS = {
 
 def related(url, body):
     parent = url.rsplit("/", 1)[0] + "/"
-    yield parent + "index.html"
+    if parent + "index.html" != url:
+        yield parent + "index.html"
+    # Sphinx toctrees also use extensionless chapter paths.
+    for block in re.findall(r"(?m)^\s*\.\. toctree::[^\n]*\n((?:[ \t]+[^\n]*\n|\n)+)", body + "\n"):
+        for name in re.findall(r"(?m)^[ \t]+([A-Za-z0-9_./-]+)[ \t]*$", block):
+            target = urljoin(parent, name.removesuffix(".rst") + ".html")
+            if target.startswith(KERNEL) and target != url:
+                yield target
     for ref in re.findall(r":doc:`(?:[^`<>]*<)?([a-zA-Z0-9_./-]+)>?`", body):
         target = urljoin(parent, ref + ".html")
         if target.startswith(KERNEL) and target != url:
@@ -120,7 +140,7 @@ def short_pages(path, stamp):
             if u.endswith("/index.html") or not t or t == "Redirection":
                 continue
             refs = []
-            for url in list(dict.fromkeys(related(u, b)))[:4]:
+            for url in list(dict.fromkeys(related(u, b)))[:8]:
                 row = db.execute("SELECT title,substr(content,1,360) FROM pages WHERE url=?", (url,)).fetchone()
                 if row:
                     refs.extend(x for x in row if x)
@@ -128,6 +148,14 @@ def short_pages(path, stamp):
             context = set(re.findall("[a-z]+", " ".join(refs).lower()))
             rows.append((u, t, b[:480], own, context))
     return rows
+
+
+def support(keys, own, extra, mode):
+    """Count linked evidence only with a direct match, at most once per concept."""
+    direct = keys & own
+    if not direct:
+        return 0
+    return len(direct) + (0 if mode == "body" else 0.6 * len((keys - direct) & extra))
 
 
 def find(archive, query):
@@ -152,9 +180,8 @@ def find(archive, query):
             wal = path.with_name(path.name + "-wal")
             rows = short_pages(path, (stat.st_ino, stat.st_mtime_ns, wal.stat().st_mtime_ns if wal.exists() else None))
             for url, title, body, own, extra in rows:
-                direct = keys & own
-                score = len(direct) + 0.6 * len((keys - direct) & extra)
-                if direct and score >= 1.6:
+                score = support(keys, own, extra, os.getenv("KWR_PAGE_CONTEXT", "full"))
+                if score >= 1.6:
                     hits.append(SearchResult(url=url, title=title, snippet=body, source="kernel-context", score=score))
     return sorted(hits, key=lambda h: -h.score)[:4]
 
@@ -178,6 +205,10 @@ def combine(primary, extra):
 # Only reorder same-host results already returned by the specialist.
 PREFERENCES = {
     "numpy.org": (
+        ("識別文字|マジック", r"[.]magic[.]html$"),
+        ("単位元", r"[.]identity[.]html$"),
+        ("対角.*(?:抜き|抽出)", r"[.]diagonal[.]html$"),
+        ("マスク.*置換", r"[.]putmask[.]html$"),
         ("マスク.*(?:真偽値|スカラー)", r"[.]MaskType[.]"),
         ("全組み合わせ|直積格子", r"grid[23]d[.]html$"),
         ("その場.*変更|要素数.*変更", r"resize[.]html$"),
@@ -194,6 +225,12 @@ PREFERENCES = {
         ("エージェント.*外部サーバー", r"/tools/mcp/$"),
     ),
     "developer.mozilla.org": (
+        ("縦.*画素|高さ", r"/height$"),
+        ("横.*画素|幅", r"/width$"),
+        ("正規化.*筆圧", r"/pressure$"),
+        ("フォント.*完了.*か", r"/status$"),
+        ("全角.*下端", r"/emHeightDescent$"),
+        ("専用ワーカー", r"/DedicatedWorkerGlobalScope/"),
         ("単位にかかわらず", r"/value$"),
         ("描画.*キャンバス", r"/GPUCanvasContext/"),
         ("相対パス.*ディレクトリ", r"/getDirectory$"),
@@ -202,12 +239,64 @@ PREFERENCES = {
 }
 
 
+RECEIVER = (
+    ("メモリマップ|メモリに対応|ファイル.*配列", "memmap"),
+    ("マスク.*真偽値|マスク.*スカラー", "ma.masktype"),
+    ("マスク付き", "ma.maskedarray"),
+    ("レコード.*スカラー", "record"),
+    ("レコード配列", "recarray"),
+    ("多次元反復子", "nditer"),
+    ("汎用関数", "ufunc"),
+)
+
+
+def array_score(query, h):
+    name = h.url.rsplit("/", 1)[-1].lower().removeprefix("numpy.").removesuffix(".html")
+    leaf = name.rsplit(".", 1)[-1]
+    signature = h.snippet.split(")", 1)[0][:220].lower()
+    score = 0
+    for cue, owner in RECEIVER:
+        if re.search(cue, query):
+            score += 3 * name.startswith(owner + ".")
+            break
+    if re.search("軸に沿|軸を指定|指定した軸|軸ごと", query) and re.search(r"\baxis\b", signature):
+        score += 1
+    if re.search("最大値|最小値", query) and not re.search("埋め|除外|外す", query):
+        op = "max" if "最大" in query else "min"
+        index = bool(re.search("添字|位置|インデックス", query))
+        score += 3 * (leaf == ("arg" if index else "") + op)
+    if re.search("累積|累算", query):
+        score += 2 * leaf.startswith("cum")
+    if re.search("平ら|一次元", query) and not re.search("座標|添字", query):
+        score += 2 * (leaf in {"flat", "flatten", "ravel"})
+    return score
+
+
 def refine(query, hits):
     from urllib.parse import urlsplit
 
     if not hits or re.search("以外|ではなく|使わず", query):
         return
     host = urlsplit(hits[0].url).hostname
+    if host == "numpy.org":
+        # Compare receivers only within the same operation family.
+        def family(hit):
+            leaf = hit.url.rsplit("/", 1)[-1].removesuffix(".html").rsplit(".", 1)[-1]
+            return leaf.removeprefix("arg").removeprefix("cum")
+
+        first = family(hits[0])
+        options = [
+            (array_score(query, h), -i)
+            for i, h in enumerate(hits[:7])
+            if urlsplit(h.url).hostname == host
+            and (family(h) == first or (i <= 1 and re.search("軸に沿|指定した軸", query)))
+        ]
+        score, neg = max(options)
+        if score > options[0][0] and score >= 1:
+            hits.insert(0, hits.pop(-neg))
+            for n, h in enumerate(hits, 1):
+                h.rank = n
+                h.score = 1 / n
     for cue, pattern in PREFERENCES.get(host, ()):
         if re.search(cue, query):
             for i, h in enumerate(hits):
