@@ -98,7 +98,7 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     if os.getenv("KWR_TIMINGS") != "1":
         return _search(query, port, archive, external_port, None)
     start = time.perf_counter()
-    timing = {}
+    timing: dict[str, float] = {}
     result = _search(query, port, archive, external_port, timing)
     if result["results"]:
         timing.update(result["results"][0].get("metadata", {}).get("timing_ms", {}))
