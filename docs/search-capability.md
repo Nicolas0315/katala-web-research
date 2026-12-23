@@ -139,7 +139,7 @@ second bounded scan: indexed_documents: 0, skipped_unchanged: 13
 
 ## 6. Source-Quality Ranking
 
-Raw result order is not trusted as final quality. `source_quality.py` classifies URLs into quality bands:
+The classifier first checks the trusted source registry. A matching entry supplies both the source type and the trust score. When no entry matches, the classifier uses the hostname to choose one of six fallback categories.
 
 - official docs
 - primary code
