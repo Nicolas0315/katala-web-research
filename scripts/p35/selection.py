@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 
 import numpy as np
 from constraints import preferences
+from coverage_rules import evidence as path_evidence
+from coverage_rules import path_match
 from facets import conditions, contrast, evaluate, evidence, manual_signals
 from operation_keys import matches
 from operation_units import bias as unit_bias
@@ -158,6 +160,9 @@ class Selector:
         )
         for plan, g, s in zip(plans, pools, scores, strict=True):
             if self.views:
+                paths = path_evidence(plan.request.query)
+                if paths:
+                    s += np.asarray([2.0 * path_match(paths, self.index.urls[j]) for j in g.ids])
                 for family, positions in self.sections(plan, g.ids):
                     rows = [self.index.rows[j] for j in g.ids[positions]]
                     s[positions] += 3.2 * np.asarray(matches(plan.request.query, family, rows))
@@ -210,6 +215,10 @@ class Selector:
                     )
                 if self.sources and host == "doc.rust-lang.org":
                     s[ix] += np.asarray(self.sources.prefer(plan.request.query, g.ids[ix], rows))
+            if self.views:
+                paths = path_evidence(plan.request.query)
+                if paths:
+                    s += np.asarray([2.2 * path_match(paths, self.index.urls[j]) for j in g.ids])
             if self.sources and ("numpy.org" in plan.margins or (self.views and "doc.rust-lang.org" in plan.margins)):
                 out.append(self.sources.diversify(g, s, 16))
             else:
@@ -241,5 +250,8 @@ class Selector:
                 extra.update(values)
                 preliminary.update(purposes.preliminary(values))
         if self.views:
+            paths = path_evidence(plan.request.query)
+            if paths:
+                hints += np.asarray([1.5 * path_match(paths, self.index.urls[j]) for j in ids])
             hints *= 1.35
         return hints, extra, preliminary
