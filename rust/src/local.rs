@@ -164,14 +164,29 @@ fn rank(m: &Value) -> Result<Value> {
             Some(3) => 0.12,
             _ => 0.0,
         };
-        let cross = if !matches {
-            0.0
-        } else if style == "reference" || !strong {
-            cross * 0.12
+        // Shared evidence across families. A close semantic match can override
+        // a weak style cue, with diminishing credit below the first few pages.
+        let dense = h["semantic"]
+            .as_u64()
+            .map_or(0.0, |r| 0.66 / (1.0 + 0.28 * r.saturating_sub(1) as f64));
+        let weight = if strong && !matches {
+            0.15
+        } else if query.contains("言語仕様") {
+            0.40
         } else {
-            cross
+            1.0
         };
-        let score = prior + cross + 0.78 / (1.0 + i as f64 * 0.18) + 0.05 * overlap.min(8) as f64;
+        let score = prior
+            * (if strong && style == "reference" {
+                1.0
+            } else {
+                0.78
+            })
+            + weight
+                * (cross * (if practice { 1.0 } else { 0.55 })
+                    + dense * (if practice { 0.15 } else { 1.0 }))
+            + 0.88 / (1.0 + i as f64 * 0.18)
+            + 0.05 * overlap.min(8) as f64;
         scored.push((score, h.clone()));
     }
     for (i, h) in primary.iter().enumerate() {
@@ -185,7 +200,7 @@ fn rank(m: &Value) -> Result<Value> {
         let prior = if practice && supported {
             2.65
         } else if supported {
-            2.55
+            2.45
         } else if url.starts_with("https://doc.rust-lang.org/rust-by-example/") && !strong {
             2.1
         } else {
@@ -270,6 +285,44 @@ fn dispatch(m: &Value, backend: &mut impl FnMut(&Value) -> Result<Value>) -> Res
     }
     Ok(out)
 }
+// Preserve semantic order across the wire using an array, not JSON object ordering.
+fn resolve_rows(db: &Connection, entries: &Value) -> Result<Value> {
+    let mut rows = Vec::new();
+    for (index, entry) in entries
+        .as_array()
+        .ok_or("missing entries")?
+        .iter()
+        .take(48)
+        .enumerate()
+    {
+        let Some(url) = entry[0]
+            .as_str()
+            .filter(|u| u.starts_with("https://doc.rust-lang.org/"))
+        else {
+            continue;
+        };
+        let Some(id) = entry[2].as_i64() else {
+            continue;
+        };
+        let sql = match entry[1].as_str() {
+            Some("lesson") => "SELECT title,body FROM lesson WHERE rowid=? AND url=?",
+            Some("library") => "SELECT title,body FROM library WHERE rowid=? AND url=?",
+            Some("reference") => "SELECT title,body FROM reference WHERE rowid=? AND url=?",
+            _ => continue,
+        };
+        let mut stmt = db.prepare_cached(sql)?;
+        let mut result = stmt.query(rusqlite::params![id, url])?;
+        if let Some(r) = result.next()? {
+            rows.push(json!([
+                index,
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?
+            ]));
+        }
+    }
+    Ok(Value::Array(rows))
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
@@ -281,7 +334,9 @@ fn main() -> Result<()> {
         )?;
         for line in lines {
             let m: Value = serde_json::from_str(&line?)?;
-            let output = if m.get("primary").is_some() {
+            let output = if let Some(entries) = m.get("resolve") {
+                resolve_rows(&db, entries)
+            } else if m.get("primary").is_some() {
                 combine(&m)
             } else {
                 find(&db, &m)
@@ -336,6 +391,20 @@ mod tests {
         assert_eq!(r, json!([1, 0]));
     }
     #[test]
+    fn check_bound_rows() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE lesson(url,title,body); INSERT INTO lesson VALUES('https://doc.rust-lang.org/x','A','one');").unwrap();
+        let rows = resolve_rows(
+            &db,
+            &json!([
+                ["https://doc.rust-lang.org/y", "lesson", 1],
+                ["https://doc.rust-lang.org/x", "lesson", 1]
+            ]),
+        )
+        .unwrap();
+        assert_eq!(rows, json!([[1, "A", "one"]]));
+    }
+    #[test]
     fn classified_intent() {
         assert_eq!(intent("構文の規則を知りたい", ""), "reference");
         assert_eq!(intent("構文を実例で確かめたい", ""), "lesson");
@@ -365,4 +434,18 @@ mod tests {
             -32602
         );
     }
+}
+
+#[test]
+fn joint_evidence_can_cross_family_boundaries() {
+    let out=rank(&json!({"query":"値を扱う","style":"reference","primary":[{"url":"https://doc.rust-lang.org/std/a"}],
+        "extra":[{"url":"b","source":"section-reference"},{"url":"c","source":"section-lesson","semantic":1,"pair":1}]})).unwrap();
+    assert_eq!(out[0]["url"], "c");
+}
+
+#[test]
+fn explicit_reference_beats_example_similarity() {
+    let out=rank(&json!({"query":"所有権の言語仕様を知りたい","style":"lesson","primary":[],
+        "extra":[{"url":"a","source":"section-lesson","semantic":1,"pair":1},{"url":"b","source":"section-reference"}]})).unwrap();
+    assert_eq!(out[0]["url"], "b");
 }

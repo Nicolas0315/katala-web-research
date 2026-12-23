@@ -82,6 +82,8 @@ def serve(model, path):
                 for conn, answer, arrival in zip(connections, results, arrivals, strict=True):
                     if os.getenv("KWR_TIMINGS") == "1" and answer.get("hits"):
                         answer["timing_ms"] = {
+                            "passage_ms": answer.pop("passage_ms", 0),
+                            "passage_pairs": answer.pop("passage_pairs", 0),
                             "batch_size": len(requests),
                             "window_ms": 1000 * window,
                             "batch_wait": (started - arrival) * 1000,

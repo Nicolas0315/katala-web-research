@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 
 import lightgbm as lgb
 import numpy as np
@@ -13,6 +14,14 @@ from ranking import Candidates, Index, best, predict, relative, shortlist
 
 STAGES = ("pool", "short", "first")
 WIDTH = 8
+
+
+def need_cross(semantic, mode):
+    """Use the auxiliary model only for close page competitors."""
+    if mode == "off" or len(semantic) < 2:
+        return False
+    first, second = list(semantic.values())[:2]
+    return mode == "on" or first[0] - second[0] < 0.025
 
 
 def augment(groups, logits):
@@ -279,12 +288,16 @@ class Pipeline:
                         if len(semantic) == 48:
                             break
                     query = parallel_terms.positive(requests[i].query)
-                    if (
+                    if need_cross(semantic, os.getenv("KWR_PASSAGE_CROSS", "auto")) and (
                         examples.LANGUAGE.search(query)
                         or examples.kind(query)
                         or any("doc.rust-lang.org/" in h["url"] for h in results[i]["hits"][:2])
                     ):
+                        start = time.perf_counter()
                         ranks = self.score_passages(query, shortlist)
+                        if os.getenv("KWR_TIMINGS") == "1":
+                            results[i]["passage_ms"] = (time.perf_counter() - start) * 1000
+                            results[i]["passage_pairs"] = len(ranks)
                         for j, rank in ranks.items():
                             semantic[urls[j]].append(rank)
                         if audit and audit[i]:

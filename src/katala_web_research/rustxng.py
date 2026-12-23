@@ -98,10 +98,14 @@ def search(query: str, port: int, archive: Path | None, external_port: int | Non
     if os.getenv("KWR_TIMINGS") != "1":
         return _search(query, port, archive, external_port, None)
     start = time.perf_counter()
+    from . import native_sections
+
+    native_sections.reset_metrics()
     timing: dict[str, float] = {}
     result = _search(query, port, archive, external_port, timing)
     if result["results"]:
         timing.update(result["results"][0].get("metadata", {}).get("timing_ms", {}))
+    timing.update(native_sections.metrics())
     timing["total_search"] = (time.perf_counter() - start) * 1000
     result["timing_ms"] = timing
     return result
@@ -211,7 +215,10 @@ def _search(query, port, archive, external_port, timing):
                         intent_data = intent_future.result()
                 resolving = time.perf_counter()
                 if section_eligible:
+                    resolve_start = time.perf_counter()
                     reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}))
+                    if timing is not None:
+                        timing["resolve_ms"] = (time.perf_counter() - resolve_start) * 1000
                 selected = intent_client.resolve(
                     archive,
                     name,
