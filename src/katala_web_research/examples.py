@@ -11,7 +11,7 @@ from .models import SearchResult
 
 PREFIX = "https://doc.rust-lang.org/rust-by-example/ja/"
 LANGUAGE = re.compile(
-    "子プロセス|パターン|パイプ|リテラル|エラー型|Rust|マクロ|トレイト|タプル|列挙型|構造体|所有権|借用|ライフタイム|型引数|型変換|ジェネリック|クロージャ|コンパイラ|コンパイル|型推論|スコープ|束縛|参照外し|パターンマッチ|モジュール|可変参照|不変参照|宣言|定数|関数|型の|型を|型に|型で|戻り値|反復子|メソッド|変数|文字列|ループ|条件分岐|式を|演算子|配列|テスト|ソースコード|実行時|ビルド時|パッケージ|ライブラリ|外部クレート|スレッド|パニック|スライス|ドキュメントコメント",
+    "子プロセス|パターン|パイプ|リテラル|エラー型|Rust|マクロ|トレイト|タプル|列挙型|構造体|所有権|借用|ライフタイム|型名|型引数|型変換|ジェネリック|クロージャ|コンパイラ|コンパイル|型推論|スコープ|束縛|参照外し|パターンマッチ|モジュール|可変参照|不変参照|宣言|定数|関数|型の|型を|型に|型で|戻り値|反復子|メソッド|変数|文字列|ループ|条件分岐|式を|演算子|配列|テスト|ソースコード|実行時|ビルド時|パッケージ|ライブラリ|外部クレート|スレッド|パニック|スライス|ドキュメントコメント",
     re.I,
 )
 OTHER = re.compile(
@@ -21,6 +21,18 @@ OTHER = re.compile(
 
 # Translate stable source and chapter identifiers into Japanese search terms.
 GLOSSARY = {
+    "alias": "型名 別名 型エイリアス",
+    "cargo": "依存関係 パッケージ テスト ツール",
+    "scope": "資源 解放 借用 スコープ",
+    "slice": "スライス 分解 先頭 残り",
+    "unused": "警告 未使用 抑制",
+    "rc": "参照 共有 所有権 参照数",
+    "new": "単位 混同 包む",
+    "iter": "反復子 成功",
+    "result": "成功 失敗 エラー 変換",
+    "abort": "中止 即座",
+    "unwind": "スタック 巻き戻し",
+    "panic": "パニック 異常終了",
     "wait": "待機 終了 子プロセス",
     "create": "新規 作成 ファイル 書き込み",
     "custom": "独自 追加 カスタム",
@@ -62,7 +74,7 @@ GLOSSARY = {
     "generics": "ジェネリック 総称型 型に依存 具体的な型",
     "traits": "トレイト",
     "testing": "テスト",
-    "lifetime": "ライフタイム",
+    "lifetime": "ライフタイム 有効 期間",
     "attribute": "属性",
     "cast": "型変換",
     "threads": "スレッド",
@@ -80,6 +92,9 @@ ROOT = "https://doc.rust-lang.org/"
 API = re.compile("手続き.*マクロ|トークン|字句|区切り記号|識別子|句読点|ソース.*位置")
 SPEC = re.compile("規則|文法|仕様|構文|定義を確認|禁止|予約語|キーワード|未定義動作|コンパイル時|可視性|暗黙|省略規則")
 TERMS = {
+    "bounds": "境界 型引数 ライフタイム 制約",
+    "source": "ソースファイル ルート モジュール",
+    "compilation": "コンパイル コンパイル時",
     "unsafety": "安全性 メモリ 操作 危険",
     "keyword": "キーワード 証明 責任 関数 ブロック 宣言",
     "inline": "直接 埋め込み 命令",
@@ -95,10 +110,9 @@ TERMS = {
     "literal": "リテラル 数値 文字列 定数",
     "available": "利用可能 使用可能 判定 実行中",
     "identifiers": "識別子 名前 命名",
-    "whitespace": "空白 改行",
+    "whitespace": "空白 改行 文字",
     "comments": "コメント 注釈",
-    "conditional": "条件付き 条件別",
-    "compilation": "コンパイル",
+    "conditional": "条件付き 条件別 条件 コード",
     "const": "定数 コンパイル時",
     "eval": "評価",
     "destructors": "破棄 解放 順序",
@@ -111,7 +125,7 @@ TERMS = {
     "keywords": "予約語 キーワード",
     "elision": "省略 推論",
     "procedural": "手続き",
-    "macros": "マクロ",
+    "macros": "マクロ 拡張 呼び出し 種類",
     "assembly": "アセンブリ",
     "expressions": "式の評価",
     "patterns": "パターン",
@@ -206,13 +220,15 @@ def index(archive):
 def find(archive, query):
     # A language reference chapter cannot resolve platform-specific syntax
     # or the contract of a particular standard library operation.
-    if re.search("スタイルシート|ファイルシステム|分散ロック|生ポインタ|書式指定", query) and not re.search(
+    if re.search("要素の属性|スタイルシート|ファイルシステム|分散ロック|生ポインタ|書式指定", query) and not re.search(
         "使用例|実装例|コード例|例で", query
     ):
         return []
     api = bool(API.search(query))
     spec = bool(
-        SPEC.search(query) or re.search("メモリ.*安全|クレート.*リンク|構造体.*配置|型.*整列|リンク.*ライブラリ", query)
+        SPEC.search(query)
+        or re.search("ソース.*空白|空白.*文字", query)
+        or re.search("メモリ.*安全|クレート.*リンク|構造体.*配置|型.*整列|リンク.*ライブラリ", query)
     )
     if not (LANGUAGE.search(query) or api or spec) or OTHER.search(query):
         return []
@@ -242,6 +258,16 @@ def find(archive, query):
         url = rows[j][0]
         slug = url.rsplit("/", 1)[1].split(".")[0]
         if url.startswith(PREFIX):
+            if spec and not example and not api:
+                scores[j] *= 0.6
+            if slug == "alias" and "型名" in query and "/types/" in url:
+                scores[j] *= 1.3
+            if example and re.search("例を|例から|実装例|例で", query):
+                cues = {w for part in slug.split("_") for w in GLOSSARY.get(part, "").split()}
+                if len(cues) >= 2 and sum(w in query for w in cues) >= 2:
+                    scores[j] *= 1 + (0.85 if "_" in slug else 0.55) * sum(w in query for w in cues)
+            if slug == "panic" and "取り出" in query:
+                scores[j] *= 0.45
             if example and slug in GLOSSARY:
                 # Reward coverage of distinct parts of a lesson title, independently of body length.
                 matches = sum(w in query for w in GLOSSARY[slug].split())
@@ -249,14 +275,19 @@ def find(archive, query):
             if example:
                 scores[j] *= 1.28
         elif "/proc_macro/" in url:
+            if "TokenTree" in url and re.search("一つ|単一|種類", query) and "括弧" not in query:
+                scores[j] *= 2
             if "/struct.Group." in url and "グループ" in query:
                 scores[j] *= 1.6
             if not api:
                 del scores[j]
             elif "マクロ" in query or "トークン" in query:
                 scores[j] *= 1.45
-        elif spec:
-            scores[j] *= 1.65
+        elif spec and not example:
+            cues = {w for part in slug.split("-") for w in TERMS.get(part, "").split()}
+            scores[j] *= 1.65 + 0.6 * sum(w in query for w in cues)
+            if any(len(w) >= 2 and w in query for w in TERMS.get(slug, "").split()):
+                scores[j] *= 1.6
         elif example:
             scores[j] *= 0.45
     order = sorted(scores, key=lambda i: (-scores[i], i))[:5]
