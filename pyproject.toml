@@ -29,7 +29,7 @@ dependencies = []
 #   JINA_API_KEY           — Jina AI reader API key
 #   GITHUB_TOKEN           — GitHub REST code search
 [project.optional-dependencies]
-semantic = ["numpy>=1.26", "onnxruntime>=1.20", "tokenizers==0.22.2"]
+semantic = ["numpy>=1.26", "onnxruntime>=1.20", "tokenizers==1.0.0"]
 openalex = []
 brave = []
 jina = []
