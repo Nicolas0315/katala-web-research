@@ -61,14 +61,16 @@ class Projection:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError("Projection worker stalled")
-            readable, writable, _ = select.select([] if data else [p.stdout], [p.stdin] if data else [], [], left)
+            readable, writable, _ = select.select([p.stdout], [p.stdin] if data else [], [], left)
             if writable:
                 data = data[os.write(p.stdin.fileno(), data) :]
-            elif readable:
+            if readable:
                 chunk = os.read(p.stdout.fileno(), size - len(reply))
                 if not chunk:
                     raise OSError("Truncated projection reply")
                 reply.extend(chunk)
+        if data:
+            raise OSError("Premature projection reply")
         return reply
 
     def __call__(self, x, metric=None):
