@@ -101,8 +101,9 @@ static CONDITIONAL: LazyLock<Regex> = LazyLock::new(|| {
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("クレート.*(?:公開|ビルド|登録|配布)|パッケージの依存関係|依存関係.*(?:バージョン|パッケージ|クレート)|依存パッケージ|依存先の版|ワークスペース|マニフェスト|パッケージ.*(?:公開|配布|登録|ビルド)|ビルドスクリプト|ビルドプロファイル|ロックファイル|レジストリ.*(?:パッケージ|認証)").unwrap()
 });
-static EDITION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("エディション|言語の版を移行").unwrap());
+static EDITION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("エディション|言語の版を移行|新しい版|旧版から|次の版への移行").unwrap()
+});
 static STYLE_GUIDE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("整形規則|整形スタイル|字下げ|インデント|改行位置").unwrap());
 
@@ -178,6 +179,19 @@ fn positive(q: &str) -> String {
 }
 
 // Compare all admitted passages and original candidates before the final top-five cut.
+// Book chapters compete on passage rank and corroboration, not on a literal beginner keyword.
+fn chapter_evidence(hit: &Value, practice: bool, explicit_spec: bool) -> f64 {
+    if explicit_spec || practice {
+        return 0.0;
+    }
+    let Some(rank) = hit["semantic"].as_u64().filter(|r| *r > 0) else {
+        return 0.0;
+    };
+    let support = hit["support"].as_u64().unwrap_or(0).min(3);
+    let strength = 1.0 / (1.0 + 0.32 * (rank - 1) as f64);
+    (1.42 + 0.13 * support as f64) * strength
+}
+
 fn rank(m: &Value) -> Result<Value> {
     let query = m["query"].as_str().ok_or("missing query")?;
     let goal = positive(query);
@@ -237,8 +251,12 @@ fn rank(m: &Value) -> Result<Value> {
             + 0.88 / (1.0 + i as f64 * 0.18)
             + 0.05 * overlap.min(8) as f64;
         let url = h["url"].as_str().unwrap_or_default();
-        let bonus = if url.contains("/book/") && !query.contains("入門") {
-            -0.55
+        let bonus = if url.contains("/book/") {
+            chapter_evidence(
+                h,
+                practice,
+                query.contains("言語仕様") || !manual.is_empty(),
+            )
         } else if url.contains("/platform-support/")
             && !query.contains("環境向け")
             && !query.contains("アーキテクチャ")
@@ -726,4 +744,15 @@ fn generic_usage_is_not_manual_selection() {
     ] {
         assert_eq!(manual_prior(query), "");
     }
+}
+
+#[test]
+fn chapter_prior_tracks_evidence() {
+    let leader = json!({"semantic":1, "support":2});
+    assert!(
+        chapter_evidence(&leader, false, false)
+            > chapter_evidence(&json!({"semantic":4}), false, false)
+    );
+    assert_eq!(chapter_evidence(&leader, false, true), 0.);
+    assert_eq!(chapter_evidence(&json!({}), false, false), 0.);
 }
