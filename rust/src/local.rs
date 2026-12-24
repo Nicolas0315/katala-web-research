@@ -1,7 +1,7 @@
 //! Local-only MCP transport and optional persistent paragraph worker.
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     io::{self, BufRead, BufReader, Write},
@@ -89,18 +89,17 @@ static COMPILER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("コンパイラ|警告|最適化レベル|ターゲット指定|コンパイル対象|リンカ").unwrap()
 });
 static EMBEDDED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("マイコン|組み込み機器|ベアメタル|周辺機器|マイクロコントローラ|状態を型で表現")
-        .unwrap()
+    Regex::new("マイコン|組み込み機器|ベアメタル|周辺機器|マイクロコントローラ").unwrap()
 });
 static DOCUMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("説明文.*コード例|ドキュメント生成|文書生成|文書コメント|ドキュメントコメント")
+    Regex::new("説明文.{0,14}コード例.*(?:テスト|実行|抽出)|ドキュメント生成|文書生成|文書コメント|ドキュメントコメント")
         .unwrap()
 });
 static CONDITIONAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("条件付きコンパイル|条件に応じて.*コンパイル|環境に応じて.*コンパイル|関数だけをコンパイル|条件付きで.*有効").unwrap()
+    Regex::new("条件付きコンパイル|条件に応じて.*コンパイル|環境に応じて.*コンパイル|関数だけをコンパイル|条件付きで.*コンパイル").unwrap()
 });
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("クレート|依存関係|依存パッケージ|依存先|ワークスペース|マニフェスト|パッケージ.*(?:公開|配布|登録|ビルド)|ビルドスクリプト|ビルドプロファイル|ロックファイル|レジストリ.*(?:パッケージ|認証)").unwrap()
+    Regex::new("クレート.*(?:公開|ビルド|登録|配布)|パッケージの依存関係|依存関係.*(?:バージョン|パッケージ|クレート)|依存パッケージ|依存先の版|ワークスペース|マニフェスト|パッケージ.*(?:公開|配布|登録|ビルド)|ビルドスクリプト|ビルドプロファイル|ロックファイル|レジストリ.*(?:パッケージ|認証)").unwrap()
 });
 static EDITION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("エディション|言語の版を移行").unwrap());
@@ -715,4 +714,16 @@ fn manual_selection_uses_positive_goal() {
         "/embedded-book/"
     );
     assert_eq!(manual_prior("配列を結合する"), "");
+}
+
+#[test]
+fn generic_usage_is_not_manual_selection() {
+    for query in [
+        "クレートで画像を変換",
+        "状態を型で表現する",
+        "ロック依存関係を調べる",
+        "説明文のコード例を翻訳する",
+    ] {
+        assert_eq!(manual_prior(query), "");
+    }
 }

@@ -45,6 +45,15 @@ def build(source, root, dest, *, supplemental=False):
             closing(sqlite3.connect(dest)) as db,
             db,
         ):
+            if (
+                supplemental
+                and src.execute(
+                    "SELECT 1 FROM lesson WHERE url LIKE 'https://doc.rust-lang.org/cargo/%' "
+                    "OR url LIKE 'https://doc.rust-lang.org/edition-guide/%' "
+                    "OR url LIKE 'https://doc.rust-lang.org/style-guide/%' LIMIT 1"
+                ).fetchone()
+            ):
+                raise ValueError("Supplemental manuals already indexed")
             src.backup(db)
             groups = (
                 ("cargo", "edition-guide", "style-guide")

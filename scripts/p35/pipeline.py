@@ -337,6 +337,9 @@ class Pipeline:
                         "embedded-book": 5,
                         "rustdoc": 5,
                     }
+                    if not bilingual_sections.MANUAL.search(parallel_terms.positive(requests[i].query)):
+                        limits.update(lesson=11, reference=12, library=9, manual=4, cargo=0)
+                        limits["edition-guide"] = limits["style-guide"] = 0
                     maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
                     np.maximum.at(maxima, self.page_index, scores)
                     winners = np.flatnonzero(scores == maxima[self.page_index])
