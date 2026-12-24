@@ -9,6 +9,15 @@ fn project(weights: &[f32], query: &[f32]) -> Vec<f32> {
             *dst += w * scale * 0.35;
         }
     }
+    let norm = output
+        .iter()
+        .map(|&v| f64::from(v).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        .max(1e-8);
+    for value in &mut output {
+        *value = (f64::from(*value) / norm) as f32;
+    }
     output
 }
 
@@ -54,6 +63,8 @@ fn projection_keeps_identity_and_orientation() {
     let mut x = vec![0.; N];
     x[0] = 1.;
     let y = project(&w, &x);
-    assert_eq!(y[..2], [1., 0.7]);
+    assert!((y[1] / y[0] - 0.7).abs() < 1e-6);
+    assert!((y[0].powi(2) + y[1].powi(2) - 1.).abs() < 1e-6);
+    assert_eq!(project(&w, &vec![0.; N]), vec![0.; N]);
     assert!(floats(&f32::NAN.to_le_bytes()).is_err());
 }

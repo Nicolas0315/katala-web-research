@@ -70,6 +70,10 @@ def serve(model, path):
                     requests.append(req)
                     audit.append(debug)
                     connections.append(conn)
+                    if n == 1 and model.selector is not None:
+                        # A second arrival indicates concurrency. Allow stragglers
+                        # to join, without increasing the isolated query window.
+                        deadline = max(deadline, arrivals[0] + 0.004)
                 if not requests:
                     continue
                 try:

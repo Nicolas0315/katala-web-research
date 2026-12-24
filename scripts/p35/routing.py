@@ -15,6 +15,24 @@ PRODUCTS = dict(zip(HOSTS, ("NumPy", "Rust", "Linux", "Docker", "JavaScript"), s
 PREFIX = re.compile(r"^(?:NumPy|Rust|Docker|Linux|JavaScript|CSS|MDN)[でのを]?", re.I)
 
 
+def include_kernel(routes, query):
+    """Only fill a spare route for a reader-side concurrency goal."""
+    from katala_web_research.parallel_terms import positive
+
+    if len(routes) >= 2 or any(h == "docs.kernel.org" for h, _ in routes):
+        return routes
+    goal = positive(query)
+    if re.search(r"(?<![A-Za-z0-9_])(?:Rust|Mutex|RwLock|Arc)(?![A-Za-z0-9_])|トレイト|借用|所有権", goal, re.I):
+        return routes
+    if re.search(
+        r"(?<![A-Za-z0-9_])RCU(?![A-Za-z0-9_])|(?=.*(?:読み手|読み取り側|並行更新))(?=.*(?:連結リスト|共有ポインタ|猶予期間|解放))",
+        goal,
+        re.I,
+    ):
+        return [*routes, ("docs.kernel.org", 2.0 if routes else 0.0)]
+    return routes
+
+
 def tokens(q):
     q = re.sub("[a-z0-9]+", " ", PREFIX.sub("", q).lower())
     return sorted({q[i : i + n] for n in (1, 2, 3, 4) for i in range(len(q) - n + 1) if " " not in q[i : i + n]})
@@ -269,7 +287,7 @@ class Router:
                 return [routes[0], ("doc.rust-lang.org", 2.0)]
             if branch and routes and not any(host == "docs.docker.com" for host, _ in routes):
                 return [routes[0], ("docs.docker.com", 2.0)]
-            return routes
+            return include_kernel(routes, query)
         similarity = peaks @ np.array([20.0, 40.0, 20.0])
         if not bonus.any():
             # Let strong document matches rescue an ambiguous operation. Be conservative

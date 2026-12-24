@@ -48,6 +48,8 @@ from .models import SearchResult
 from .rank import _dedupe_key
 from .sections import SectionQuery
 
+_section_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="sections")
+
 
 def fuse(groups: list[list[SearchResult]], matches: list[SearchResult]) -> list[SearchResult]:
     results = reciprocal_rank_fusion([*groups, matches])
@@ -136,7 +138,8 @@ def _search(query, port, archive, external_port, timing):
             return dict(queries=[query], external_attempted=False, warnings=[], results=[])
         from . import bilingual_sections, page_context
 
-        reserved = []
+        reserved: list[SearchResult] = []
+        pending = None
         section_eligible = False
 
         context = []
@@ -174,7 +177,7 @@ def _search(query, port, archive, external_port, timing):
             try:
                 section_eligible = bilingual_sections.eligible(archive, query)
                 if section_eligible:
-                    reserved = bilingual_sections.find(archive, query)
+                    pending = _section_pool.submit(bilingual_sections.find, archive, query)
             except (OSError, sqlite3.Error):
                 pass
             if timing is not None:
@@ -215,6 +218,12 @@ def _search(query, port, archive, external_port, timing):
                         local = corroborate()
                         intent_data = intent_future.result()
                 resolving = time.perf_counter()
+                if pending is not None:
+                    try:
+                        reserved = pending.result()
+                    except (OSError, sqlite3.Error):
+                        pass
+                    pending = None
                 if section_eligible:
                     resolve_start = time.perf_counter()
                     reserved = bilingual_sections.rerank(archive, reserved, intent_data.get("semantic", {}), query)
@@ -259,6 +268,11 @@ def _search(query, port, archive, external_port, timing):
                 warnings.append("Intent ranking unavailable")
                 # Preserve the complete legacy search path when the optional model fails.
 
+        if pending is not None:
+            try:
+                reserved = pending.result()
+            except (OSError, sqlite3.Error):
+                pass
         if context:
             guides = page_context.combine(guides, context)
         if reserved:
