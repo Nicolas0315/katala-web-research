@@ -14,7 +14,7 @@ struct Row {
     candidates: Vec<String>,
     shortlist: Option<Vec<String>>,
 }
-fn canonical(s: &str) -> &str {
+pub(super) fn canonical(s: &str) -> &str {
     s.split('#').next().unwrap_or_default()
 }
 fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {

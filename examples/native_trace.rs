@@ -75,6 +75,7 @@ fn main() -> Result<()> {
             .arg("native")
             .args(&a[1..4])
             .env_clear()
+            .envs(std::env::var_os("KWR_RANKER").map(|p| ("KWR_RANKER", p)))
             .env("KWR_INTENT_MODEL", &a[4])
             .env("KWR_AUDIT", "1")
             .env("RAYON_NUM_THREADS", "2")

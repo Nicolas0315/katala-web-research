@@ -12,7 +12,7 @@ fn read(dir: &Path, base: bool) -> Result<(Tokenizer, Config, VarBuilder<'static
     let mut config: Value = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
     if !base {
         tok.with_truncation(Some(tokenizers::TruncationParams {
-            max_length: 64,
+            max_length: 40,
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -138,7 +138,7 @@ impl Models {
         let v = self.vectors(&[format!("検索クエリ: {q}")])?.remove(0);
         let peak = score.iter().copied().fold(1., f64::max);
         for (s, row) in score.iter_mut().zip(&self.vecs) {
-            *s = 0.06 * *s / peak + f64::from(row.iter().zip(&v).map(|(a, b)| a * b).sum::<f32>());
+            *s = 0.045 * *s / peak + f64::from(dot(row, &v));
         }
         Ok(())
     }
@@ -150,10 +150,10 @@ impl Models {
             .iter()
             .map(|(i, _)| (q, Some(docs[*i].as_str())))
             .collect::<Vec<_>>();
-        let (x, m) = batch(&self.pair, &entries, 64)?;
+        let (x, m) = batch(&self.pair, &entries, 40)?;
         let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
         for ((_, s), v) in hits.iter_mut().zip(logits) {
-            *s += 0.012 * f64::from(v)
+            *s += 0.009 * f64::from(v)
         }
         Ok(())
     }
@@ -169,4 +169,21 @@ fn long_query_retains_document_tokens() -> Result<()> {
     let rows = x.to_vec2::<u32>()?;
     assert_ne!(rows[0], rows[1]);
     Ok(())
+}
+
+// Separate lanes let the compiler vectorize without fast-math.
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let (x, xt) = a.as_chunks::<8>();
+    let (y, yt) = b.as_chunks::<8>();
+    let mut lanes = [0f32; 8];
+    for (l, r) in x.iter().zip(y) {
+        for j in 0..8 {
+            lanes[j] += l[j] * r[j];
+        }
+    }
+    lanes.iter().sum::<f32>() + xt.iter().zip(yt).map(|(l, r)| l * r).sum::<f32>()
+}
+#[test]
+fn tail_contributes_to_similarity() {
+    assert_eq!(dot(&[1.; 13], &[2.; 13]), 26.);
 }
