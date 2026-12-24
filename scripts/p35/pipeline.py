@@ -127,7 +127,10 @@ class Pipeline:
         if mode != "off":
             from projection import Projection
 
-            self.projection = Projection(root / "projection.bin", mode)
+            try:
+                self.projection = Projection(root / "projection.bin", mode)
+            except (ImportError, KeyError, OSError, ValueError, RuntimeError):
+                print("Section projection disabled; using original embeddings", file=sys.stderr, flush=True)
         self.sections = None
         texts = None
         if (root / "sections.npz").is_file():

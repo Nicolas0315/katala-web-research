@@ -2,7 +2,9 @@
 
 import atexit
 import os
+import select
 import subprocess
+import time
 from contextlib import suppress
 
 import numpy as np
@@ -20,6 +22,12 @@ class Projection:
                 raise ValueError("Expected an absolute local executable path")
             self.process = subprocess.Popen([binary, "project", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             atexit.register(self.close)
+            try:
+                os.set_blocking(self.process.stdin.fileno(), False)
+                os.set_blocking(self.process.stdout.fileno(), False)
+            except OSError:
+                self.close()
+                raise
         elif mode == "mlx":
             import mlx.core as mx
 
@@ -41,6 +49,24 @@ class Projection:
             p.stdout.close()
             self.process = None
 
+    @staticmethod
+    def _exchange(p, data, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        reply = bytearray()
+        while len(reply) < 4096:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("Projection worker stalled")
+            readable, writable, _ = select.select([] if data else [p.stdout], [p.stdin] if data else [], [], left)
+            if writable:
+                data = data[os.write(p.stdin.fileno(), data) :]
+            elif readable:
+                chunk = os.read(p.stdout.fileno(), 4096 - len(reply))
+                if not chunk:
+                    raise OSError("Truncated projection reply")
+                reply.extend(chunk)
+        return reply
+
     def __call__(self, x):
         if len(x) == 0:
             return x
@@ -56,9 +82,7 @@ class Projection:
             if p is None:
                 raise RuntimeError("Projection closed")
             for row in x:
-                p.stdin.write(row.tobytes())
-                p.stdin.flush()
-                rows.append(np.frombuffer(p.stdout.read(4096), dtype="<f4"))
+                rows.append(np.frombuffer(self._exchange(p, row.tobytes()), dtype="<f4"))
             y = np.stack(rows)
         if y.shape != x.shape or not np.isfinite(y).all():
             raise ValueError("Invalid projection result")

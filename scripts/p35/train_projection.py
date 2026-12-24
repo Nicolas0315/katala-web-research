@@ -11,6 +11,7 @@ from encoding import Encoder
 def fit(x, y):
     if x.shape != y.shape or x.ndim != 2 or not len(x):
         raise ValueError("Expected paired embedding matrices")
+    # Fit the full correction. Inference deliberately blends only 35% to retain generalization.
     gram = x.T @ x
     return np.linalg.solve(gram + 0.35 * np.eye(len(gram)), x.T @ (y - x)).astype("<f4")
 
