@@ -12,7 +12,7 @@ fn read(dir: &Path, base: bool) -> Result<(Tokenizer, Config, VarBuilder<'static
     let mut config: Value = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
     if !base {
         tok.with_truncation(Some(tokenizers::TruncationParams {
-            max_length: 40,
+            max_length: 36,
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -64,12 +64,16 @@ fn batch(
         Tensor::from_vec(mask, (requests.len(), width), &Device::Cpu)?,
     ))
 }
+enum Encoder {
+    Ruri(Box<ModernBert>),
+    E5(Box<candle_transformers::models::bert::BertModel>),
+}
 pub struct Models {
     tok: Tokenizer,
-    encoder: ModernBert,
+    encoder: Encoder,
     pair: Tokenizer,
     rank: Classifier,
-    vecs: Vec<Vec<f32>>,
+    vecs: Vec<f32>,
 }
 impl Models {
     fn vectors(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -78,12 +82,13 @@ impl Models {
             &texts.iter().map(|s| (s.as_str(), None)).collect::<Vec<_>>(),
             64,
         )?;
-        let mut y = self
-            .encoder
-            .forward(&x, &m)?
-            .broadcast_mul(&m.unsqueeze(2)?.to_dtype(DType::F32)?)?
-            .sum(1)?
-            .to_vec2::<f32>()?;
+        let mut y = match &self.encoder {
+            Encoder::Ruri(model) => model.forward(&x, &m)?,
+            Encoder::E5(model) => model.forward(&x, &x.zeros_like()?, Some(&m))?,
+        }
+        .broadcast_mul(&m.unsqueeze(2)?.to_dtype(DType::F32)?)?
+        .sum(1)?
+        .to_vec2::<f32>()?;
         for row in &mut y {
             let n = row.iter().map(|x| x * x).sum::<f32>().sqrt();
             if !n.is_finite() || n == 0. {
@@ -96,9 +101,33 @@ impl Models {
         Ok(y)
     }
     pub fn load(dir: &Path, cache: &Path, docs: &[String]) -> Result<Self> {
-        let base = dir.join("ruri-v3-30m");
-        let (tok, cfg, vb) = read(&base, true)?;
-        let encoder = ModernBert::load(vb, &cfg)?;
+        let use_e5 = match std::env::var("KWR_ENCODER").as_deref() {
+            Ok("e5-small") => true,
+            Ok("ruri") | Err(std::env::VarError::NotPresent) => false,
+            _ => return Err("unknown KWR_ENCODER".into()),
+        };
+        let base = dir.join(if use_e5 { "e5-small" } else { "ruri-v3-30m" });
+        let (tok, hidden, encoder) = if use_e5 {
+            use candle_transformers::models::bert;
+            let tok =
+                Tokenizer::from_file(base.join("tokenizer.json")).map_err(|e| e.to_string())?;
+            let cfg: bert::Config = serde_json::from_slice(&fs::read(base.join("config.json"))?)?;
+            let weights =
+                candle_core::safetensors::load(base.join("model.safetensors"), &Device::Cpu)?;
+            let vb = VarBuilder::from_tensors(weights, DType::F32, &Device::Cpu);
+            (
+                tok,
+                cfg.hidden_size,
+                Encoder::E5(Box::new(bert::BertModel::load(vb, &cfg)?)),
+            )
+        } else {
+            let (tok, cfg, vb) = read(&base, true)?;
+            (
+                tok,
+                cfg.hidden_size,
+                Encoder::Ruri(Box::new(ModernBert::load(vb, &cfg)?)),
+            )
+        };
         let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
         let rank = Classifier::load(v, &c)?;
         let mut s = Self {
@@ -106,11 +135,15 @@ impl Models {
             encoder,
             pair,
             rank,
-            vecs: vec![],
+            vecs: Vec::with_capacity(docs.len() * hidden),
         };
         fs::create_dir_all(cache)?;
         let mut key = Sha256::new();
-        key.update(b"mean64-v2");
+        key.update(if use_e5 {
+            "e5-passage64-v1"
+        } else {
+            "mean64-v2"
+        });
         for f in ["config.json", "tokenizer.json", "model.safetensors"] {
             key.update(fs::read(base.join(f))?)
         }
@@ -121,26 +154,45 @@ impl Models {
             let rows: Vec<Vec<f32>> = if file.exists() {
                 serde_json::from_slice(&fs::read(file)?)?
             } else {
-                let rows = s.vectors(group)?;
+                let rows = if use_e5 {
+                    s.vectors(
+                        &group
+                            .iter()
+                            .map(|d| format!("passage: {}", d.trim_start_matches("検索文書: ")))
+                            .collect::<Vec<_>>(),
+                    )?
+                } else {
+                    s.vectors(group)?
+                };
                 let mut tmp = tempfile::NamedTempFile::new_in(cache)?;
                 serde_json::to_writer(&mut tmp, &rows)?;
                 tmp.persist(file)?;
                 rows
             };
-            if rows.len() != group.len() || rows.iter().any(|r| r.len() != cfg.hidden_size) {
+            if rows.len() != group.len() || rows.iter().any(|r| r.len() != hidden) {
                 return Err("invalid cache".into());
             }
-            s.vecs.extend(rows);
+            s.vecs.extend(rows.into_iter().flatten());
         }
         Ok(s)
     }
-    pub fn score(&self, q: &str, score: &mut [f64]) -> Result<()> {
-        let v = self.vectors(&[format!("検索クエリ: {q}")])?.remove(0);
+    pub fn score(&self, q: &str, score: &mut [f64]) -> Result<Vec<f64>> {
+        let v = self
+            .vectors(&[match self.encoder {
+                Encoder::E5(_) => format!("query: {q}"),
+                _ => format!("検索クエリ: {q}"),
+            }])?
+            .remove(0);
         let peak = score.iter().copied().fold(1., f64::max);
-        for (s, row) in score.iter_mut().zip(&self.vecs) {
-            *s = 0.045 * *s / peak + f64::from(dot(row, &v));
+        let dense: Vec<_> = self
+            .vecs
+            .chunks_exact(v.len())
+            .map(|row| f64::from(dot(row, &v)))
+            .collect();
+        for (s, d) in score.iter_mut().zip(&dense) {
+            *s = 0.045 * *s / peak + d;
         }
-        Ok(())
+        Ok(dense)
     }
     pub fn refine(&self, q: &str, docs: &[String], hits: &mut [(usize, f64)]) -> Result<()> {
         if hits.is_empty() {
@@ -150,7 +202,7 @@ impl Models {
             .iter()
             .map(|(i, _)| (q, Some(docs[*i].as_str())))
             .collect::<Vec<_>>();
-        let (x, m) = batch(&self.pair, &entries, 40)?;
+        let (x, m) = batch(&self.pair, &entries, 36)?;
         let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
         for ((_, s), v) in hits.iter_mut().zip(logits) {
             *s += 0.009 * f64::from(v)

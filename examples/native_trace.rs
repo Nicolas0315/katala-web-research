@@ -75,6 +75,8 @@ fn main() -> Result<()> {
             .arg("native")
             .args(&a[1..4])
             .env_clear()
+            .envs(std::env::var_os("KWR_BODY_MODEL").map(|p| ("KWR_BODY_MODEL", p)))
+            .envs(std::env::var_os("KWR_ENCODER").map(|p| ("KWR_ENCODER", p)))
             .envs(std::env::var_os("KWR_RANKER").map(|p| ("KWR_RANKER", p)))
             .env("KWR_INTENT_MODEL", &a[4])
             .env("KWR_AUDIT", "1")

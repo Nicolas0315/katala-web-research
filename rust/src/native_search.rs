@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    body: Option<(body::Model, Vec<body::Passage>)>,
     intent: Option<intent::Model>,
     ranker: Option<learn::Ranker>,
     paths: HashMap<String, Vec<usize>>,
@@ -159,6 +160,15 @@ impl Index {
                 }
             }
         }
+        if let Some(path) = std::env::var_os("KWR_BODY_MODEL") {
+            let model = serde_json::from_reader(File::open(path)?)?;
+            let passages = idx
+                .docs
+                .iter()
+                .map(|(_, t, b)| body::Passage::new(t, b))
+                .collect();
+            idx.body = Some((model, passages));
+        }
         Ok(idx)
     }
     #[cfg(feature = "neural")]
@@ -190,9 +200,13 @@ impl Index {
             }
         }
         #[cfg(feature = "neural")]
-        if let Some(model) = &self.models {
-            model.score(&goal, &mut score)?;
-        }
+        let signals = if let Some(model) = &self.models {
+            let lexical = score.clone();
+            let dense = model.score(&goal, &mut score)?;
+            Some((lexical, dense, score.clone()))
+        } else {
+            None
+        };
         if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
                 if *s > 0. && h == domain {
@@ -209,8 +223,17 @@ impl Index {
         if let Some(r) = &self.ranker {
             r.apply(&keys, &self.paths, &mut score);
         }
+        #[cfg(feature = "neural")]
+        let intent_channel = signals.as_ref().map(|(_, _, base)| {
+            score
+                .iter()
+                .zip(base)
+                .map(|(s, b)| s - b)
+                .collect::<Vec<f64>>()
+        });
         let mut hits: Vec<_> = score
-            .into_iter()
+            .iter()
+            .copied()
             .enumerate()
             .filter(|(_, s)| *s > 0.)
             .collect();
@@ -220,7 +243,22 @@ impl Index {
             hits.truncate(64)
         }
         hits.sort_by(order);
+        #[cfg(feature = "neural")]
+        if let Some(((lexical, dense, _), bias)) = signals.zip(intent_channel) {
+            let intent_scores: Vec<f64> = bias
+                .iter()
+                .zip(&lexical)
+                .map(|(b, l)| if *b > 0. { b + 0.0001 * l } else { 0. })
+                .collect();
+            hits = fuse(&hits, &score, [&dense, &lexical, &intent_scores]);
+        }
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
+        if let Some((model, docs)) = &self.body {
+            for (id, s) in &mut hits {
+                *s += 0.065 * model.predict(&docs[*id], &keys, intent);
+            }
+            hits.sort_by(order);
+        }
         #[cfg(feature = "neural")]
         if self.models.is_some() {
             // Let strong multi-term matches compete before the expensive rerank.
@@ -320,4 +358,55 @@ fn evidence_is_not_automatic_verification() -> Result<()> {
         assert_eq!(res["evidence_policy"]["allow_claim"], false);
     }
     Ok(())
+}
+
+#[cfg(any(test, feature = "neural"))]
+fn fuse(base: &[(usize, f64)], scores: &[f64], channels: [&[f64]; 3]) -> Vec<(usize, f64)> {
+    let mut out: Vec<_> = base.iter().take(52).copied().collect();
+    let mut seen: HashSet<_> = out.iter().map(|p| p.0).collect();
+    for channel in channels {
+        let mut ids: Vec<_> = (0..channel.len())
+            .filter(|i| channel[*i] > 0. && scores[*i] > 0.)
+            .collect();
+        let cmp = |i: &usize, j: &usize| {
+            channel[*j]
+                .total_cmp(&channel[*i])
+                .then_with(|| scores[*j].total_cmp(&scores[*i]))
+                .then(i.cmp(j))
+        };
+        if ids.len() > 16 {
+            ids.select_nth_unstable_by(16, cmp);
+            ids.truncate(16);
+        }
+        ids.sort_by(cmp);
+        for i in ids.into_iter().filter(|i| seen.insert(*i)).take(4) {
+            out.push((i, scores[i]));
+        }
+    }
+    for &(i, s) in base {
+        if out.len() == 64 {
+            break;
+        }
+        if seen.insert(i) {
+            out.push((i, s));
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+#[test]
+fn independent_channels_rescue_candidates() {
+    let scores: Vec<f64> = (1..=80).rev().map(f64::from).collect();
+    let base: Vec<_> = scores.iter().copied().enumerate().take(64).collect();
+    let mut a = [0.; 80];
+    let mut b = a;
+    let mut c = a;
+    a[70] = 1.;
+    b[71] = 1.;
+    c[72] = 1.;
+    let result = fuse(&base, &scores, [&a, &b, &c]);
+    assert_eq!(result.len(), 64);
+    for id in [0, 41, 70, 71, 72] {
+        assert!(result.iter().any(|p| p.0 == id));
+    }
 }
