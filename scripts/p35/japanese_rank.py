@@ -107,7 +107,9 @@ class Japanese:
         if any(len(g.ids) < width for g in groups):
             raise ValueError("Too few paired candidates")
         pairs = [[docs[j] for j in g.ids[:width]] for g in groups]
-        batch = self.batch(queries, pairs, capacity=4 * width)
+        # Avoid padding sparse batches to 28 pairs. Keep a bounded set of shapes.
+        slots = 1 if len(groups) == 1 else 2 if len(groups) == 2 else 4
+        batch = self.batch(queries, pairs, capacity=slots * width)
         z = np.asarray(self.inference(mx.array(batch)))
         return z[: len(groups) * width].reshape(len(groups), width)
 
