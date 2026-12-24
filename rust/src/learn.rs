@@ -251,11 +251,7 @@ pub fn check_split(paths: Vec<std::path::PathBuf>) -> Result<()> {
         {
             return Err("duplicate or empty evaluation entry".into());
         }
-        for u in &x.gold {
-            if !urls.insert(identity(u)?) {
-                return Err("overlapping evaluation URL".into());
-            }
-        }
+        reserve_pages(&mut urls, &x.gold)?;
     }
     println!("{}", json!({"isolated":labels.len()}));
     Ok(())
@@ -309,4 +305,27 @@ fn accepted_fragment_is_not_a_negative() {
     assert!(accepted(&gold, "/close"));
     assert!(accepted(&gold, "/close#other"));
     assert!(!accepted(&gold, "/close/"));
+}
+
+fn reserve_pages(seen: &mut BTreeSet<String>, gold: &[String]) -> Result<()> {
+    let pages = gold
+        .iter()
+        .map(|u| identity(u))
+        .collect::<Result<BTreeSet<_>>>()?;
+    if !seen.is_disjoint(&pages) {
+        return Err("overlapping evaluation URL".into());
+    }
+    seen.extend(pages);
+    Ok(())
+}
+#[test]
+fn same_page_allowed_within_one_label_only() {
+    let mut seen = BTreeSet::new();
+    let urls = [
+        "https://example.org/a#first".into(),
+        "https://example.org/a#second".into(),
+    ];
+    reserve_pages(&mut seen, &urls).unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(reserve_pages(&mut seen, &urls).is_err());
 }
