@@ -575,6 +575,7 @@ fn evidence_excludes_rejected_concepts() {
     );
 }
 
+mod body;
 mod crawl_sync;
 mod intent;
 mod learn;
@@ -631,6 +632,9 @@ fn main() -> Result<()> {
     }
     if mode == "check-split" {
         return learn::check_split(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-body" {
+        return body::train(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "fit-ranker" {
         return learn::fit(args.map(std::path::PathBuf::from).collect());

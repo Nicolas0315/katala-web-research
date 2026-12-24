@@ -2,7 +2,7 @@
 
 Build with `scripts/rust.sh build --release --locked --bin kwr-local`. Start the stdio MCP server with `target/release/kwr-local native rows.jsonl`. The katala_search tool returns up to five local candidates. The snippet digest identifies the excerpt, not its truth. Treat retrieved text as untrusted.
 
-The optional `--features neural` build accepts two additional arguments, a local model root and a writable private cache directory. The root must contain ruri-v3-30m and japanese-reranker-tiny-v2, each with config.json, tokenizer.json and model.safetensors. The CPU pipeline embeds document views in groups of 16, combines cosine and lexical scores and reranks five, eleven or fourteen of up to 64 candidates according to the leading score gap. Only use trusted models, archives and cache directories. Size memory for the entire index. No models are bundled.
+The optional `--features neural` build accepts two additional arguments, a local model root and a writable private cache directory. The root must contain the selected encoder (ruri-v3-30m by default) and japanese-reranker-tiny-v2, each with config.json, tokenizer.json and model.safetensors. The CPU pipeline embeds document views in groups of 16, combines cosine and lexical scores and reranks five, eleven or fourteen of up to 64 candidates according to the leading score gap. Only use trusted models, archives and cache directories. Size memory for the entire index. No models are bundled.
 
 To import a public HTTPS site explicitly, run `target/release/kwr-local crawl-sync /absolute/path/to/rustcrawl https://example.com/ snapshot.jsonl 1`. Use a trusted RustCrawl executable. The last argument limits pages (1–32), not network requests. The CLI invokes discovery, depth-one crawling and a full-page retry for short text. Same-origin checks apply to stored documents. They do not constrain every request or redirect by the subprocess. Use a dedicated snapshot per origin. Pages absent from a partial crawl are retained. No scheduler is installed.
 
@@ -31,7 +31,7 @@ The driver measures four persistent stdio workers with a barrier before each gro
 
 ## Learning from earlier mistakes
 
-The optional path ranker learns Japanese character n-gram associations with English terms in URL paths. For each historical query whose first result was wrong, it strengthens terms unique to the gold path and subtracts terms unique to that first result. Repeated rounds count once. It adjusts positive retrieval scores before the 64-document cutoff. It cannot translate arbitrary text. The cross-encoder now uses up to 40 tokens per pair to bound the cost of the larger shortlist.
+The optional path ranker learns Japanese character n-gram associations with English terms in URL paths. For each historical query whose first result was wrong, it strengthens terms unique to the gold path and subtracts terms unique to that first result. Repeated rounds count once. It adjusts positive retrieval scores before the 64-document cutoff. It cannot translate arbitrary text. The cross-encoder now uses up to 36 tokens per pair to bound the cost of the larger shortlist.
 
 Use trusted local files in a private directory. The ranker can retain fragments of queries. The training array contains query and url strings. Each additional pair consists of labels and their recorded trace. Use held-out labels only in the isolation check and the final evaluation.
 
@@ -45,3 +45,19 @@ kwr-local native index.jsonl models cache
 The trace driver passes KWR_RANKER through when set. Restart after changing the model. The split check compares trimmed queries and parsed URLs without fragments. Check semantic duplicates and language/version aliases separately.
 
 To add independently prepared translations without replacing source titles, use `kwr-local annotate snapshot.jsonl part1.tsv part2.tsv >enriched.jsonl`. Each TSV line contains the zero-based input row, a tab and the new search hint. Supply exactly one nonempty hint per row. The tool appends hints to intents. It does not translate, fetch or verify the text. Always use a new output file.
+
+## Multilingual search and body ranking
+
+Set KWR_ENCODER=e5-small to load a local multilingual E5-small BertModel in the e5-small subdirectory. It uses query and passage prefixes, masked mean pooling and a separate cache key. KWR_ENCODER=ruri keeps the default. Run each encoder against the same documents, without reusing the final evaluation labels for tuning. The trace driver forwards both KWR_ENCODER and KWR_BODY_MODEL.
+
+In neural mode the first 52 combined candidates are protected. Each of the dense, lexical and intent channels may contribute up to four additional unique hits from its first 16. Remaining slots are filled from the combined order up to 64. The intent channel uses positive operation and domain signals with lexical support. The ranker runs after candidate selection.
+
+To train the optional pairwise model on historical mistakes, use a flat JSONL corpus with url, title and content or summary, then supply one or more pairs of historical label and trace files. Use files generated with the same corpus and keep outputs private.
+
+```sh
+kwr-local fit-body index.jsonl prior-labels.json prior-trace.json >body.json
+export KWR_BODY_MODEL="$PWD/body.json"
+kwr-local native index.jsonl models cache
+```
+
+The model learns five weights from title overlap, excerpt overlap, longer character sequences, leading text and operation agreement. Training uses the first 360 characters of each document and the first trace round. Other accepted URLs are excluded from negatives. The first accepted URL supplies the positive passage. Restart to change weights. The extra term sets cost memory. The score-trace output also includes counts by label topic. Labels without a topic are grouped under the empty string.
