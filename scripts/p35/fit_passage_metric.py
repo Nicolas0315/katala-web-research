@@ -21,7 +21,9 @@ def fit(differences):
     return weights / weights.mean()
 
 
-def train(labels, index, model, out):
+def train(labels, index, model, out, adapter=None):
+    # Align training with the residual projection used by the serving worker.
+    w = None if adapter is None else np.fromfile(adapter, dtype="<f4").reshape(1024, 1024)
     with np.load(index, allow_pickle=False) as z:
         v = z["vectors"].astype(np.float32)
         urls = z["urls"].tolist()
@@ -35,22 +37,35 @@ def train(labels, index, model, out):
     for start in range(0, len(data), 4):
         batch = data[start : start + 4]
         x = enc.queries([r["query"] for r in batch])
+        if w is not None:
+            x = x + 0.35 * (x @ w)
+            x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-8)
         for r, q, s in zip(batch, x, x @ v.T, strict=True):
             gold = set(r["gold"])
             pos = max((i for u in gold for i in pages.get(u, [])), key=s.__getitem__)
+            # Mine near misses within the same manual and a competing manual.
+            family = urls[pos].split("/")[3]
             wrong = set()
+            siblings = 0
+            competing = 0
             for j in np.argsort(-s, kind="stable"):
                 url = urls[j]
                 if url in gold or url in wrong:
                     continue
                 wrong.add(url)
                 diffs.append(q * (v[pos] - v[j]))
-                if len(wrong) == 6:
+                if url.split("/")[3] == family and siblings < 2:
+                    diffs.append(diffs[-1])
+                    siblings += 1
+                elif url.split("/")[3] != family and competing == 0:
+                    diffs.append(diffs[-1])
+                    competing += 1
+                if len(wrong) == 8:
                     break
     weights = fit(diffs)
     with out.open("xb") as f:
         np.save(f, weights, allow_pickle=False)
-    print("queries", len(data), "page contrasts", len(diffs), "range", weights.min(), weights.max())
+    print("queries", len(data), "weighted contrasts", len(diffs), "range", weights.min(), weights.max())
 
 
 if __name__ == "__main__":
