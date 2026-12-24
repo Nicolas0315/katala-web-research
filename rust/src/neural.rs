@@ -138,7 +138,7 @@ impl Models {
         let v = self.vectors(&[format!("検索クエリ: {q}")])?.remove(0);
         let peak = score.iter().copied().fold(1., f64::max);
         for (s, row) in score.iter_mut().zip(&self.vecs) {
-            *s = 0.18 * *s / peak + f64::from(row.iter().zip(&v).map(|(a, b)| a * b).sum::<f32>());
+            *s = 0.06 * *s / peak + f64::from(row.iter().zip(&v).map(|(a, b)| a * b).sum::<f32>());
         }
         Ok(())
     }
@@ -153,7 +153,7 @@ impl Models {
         let (x, m) = batch(&self.pair, &entries, 64)?;
         let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
         for ((_, s), v) in hits.iter_mut().zip(logits) {
-            *s += 0.09 * f64::from(v)
+            *s += 0.02 * f64::from(v)
         }
         Ok(())
     }

@@ -8,15 +8,47 @@ fn allowed(seed: &Url, url: &str) -> bool {
     })
 }
 fn run(bin: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new(bin)
+    use std::{
+        io::Read,
+        time::{Duration, Instant},
+    };
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut child = Command::new(bin)
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
         .env_clear()
-        .output()?;
-    if !out.status.success() {
-        return Err("RustCrawl command failed".into());
+        .spawn()?;
+    let pipe = child.stdout.take().ok_or("missing pipe")?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        std::io::Result::Ok(bytes)
+    });
+    let start = Instant::now();
+    loop {
+        if start.elapsed() > Duration::from_secs(120) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("RustCrawl timeout".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => return Err("RustCrawl command failed".into()),
+            Ok(Some(_)) if reader.is_finished() => break,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.into());
+            }
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
     }
-    Ok(out.stdout)
+    let bytes = reader.join().map_err(|_| "RustCrawl reader failed")??;
+    if bytes.len() as u64 > LIMIT {
+        return Err("RustCrawl output too large".into());
+    }
+    Ok(bytes)
 }
 fn apply(rows: &mut BTreeMap<String, Value>, seed: &Url, line: &Value) -> Result<bool> {
     match line["outcome"].as_str() {
@@ -170,4 +202,65 @@ fn change_and_exclusion() {
     assert!(apply(&mut rows, &u, &v).unwrap());
     assert!(rows.is_empty());
     assert!(!allowed(&u, "https://other.example/"));
+}
+
+/// Append new documents from trusted, already filtered crawl-sync snapshots.
+/// Preserve the original bytes and order so embedding cache groups stay valid.
+pub fn expand(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    use std::io::Read;
+    if paths.len() < 3 {
+        return Err("expand NEW BASE SNAPSHOT...".into());
+    }
+    let dest = &paths[0];
+    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))?;
+    let mut seen = HashSet::new();
+    for (n, path) in paths[1..].iter().enumerate() {
+        let mut input = BufReader::new(fs::File::open(path)?);
+        loop {
+            let mut line = String::new();
+            let size = input.by_ref().take(8_388_609).read_line(&mut line)?;
+            if size == 0 {
+                break;
+            }
+            if size > 8_388_608 {
+                return Err("oversized record".into());
+            }
+            let v: Value = serde_json::from_str(&line)?;
+            let url = v["url"].as_str().ok_or("missing URL")?;
+            let u = Url::parse(url)?;
+            if u.scheme() != "https"
+                || !allowed(&u, url)
+                || v["meta"]["noindex"] == true
+                || v["meta"]["status"]
+                    .as_u64()
+                    .is_some_and(|n| !(200..300).contains(&n))
+            {
+                return Err("expected filtered HTTPS snapshot".into());
+            }
+            let fresh = seen.insert(
+                url.split('#')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_owned(),
+            );
+            if n == 0 || (fresh && v["content"].as_str().is_some_and(|s| !s.trim().is_empty())) {
+                writeln!(tmp, "{}", line.trim_end_matches('\n'))?;
+            }
+        }
+    }
+    tmp.persist_noclobber(dest)?;
+    Ok(())
+}
+#[test]
+fn expand_once_per_url() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let output = d.path().join("out");
+    let input = d.path().join("in");
+    fs::write(&input, r#"{"url":"https://example.org/","content":"one"}"#)?;
+    let paths = vec![output.clone(), input.clone(), input.clone()];
+    expand(paths.clone())?;
+    assert_eq!(fs::read_to_string(&output)?.lines().count(), 1);
+    assert!(expand(paths).is_err());
+    Ok(())
 }

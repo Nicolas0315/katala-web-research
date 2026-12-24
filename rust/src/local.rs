@@ -576,6 +576,7 @@ fn evidence_excludes_rejected_concepts() {
 }
 
 mod crawl_sync;
+mod intent;
 mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
@@ -616,6 +617,12 @@ fn main() -> Result<()> {
             println!("{}", output.unwrap_or(Value::Null));
         }
         return Ok(());
+    }
+    if mode == "expand" {
+        return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-intent" {
+        return intent::fit(args.next().ok_or("missing examples")?.as_ref());
     }
     if mode == "crawl-sync" {
         let a = args
