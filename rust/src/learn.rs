@@ -155,7 +155,7 @@ pub fn fit(paths: Vec<std::path::PathBuf>) -> Result<()> {
                 return Err("misaligned training records".into());
             }
             let gold = l.gold.first().ok_or("empty gold")?;
-            let negative = r.urls.first().filter(|u| !l.gold.contains(u));
+            let negative = r.urls.first().filter(|u| !accepted(&l.gold, u));
             t.observe(&l.query, gold, negative.map(String::as_str));
         }
     }
@@ -205,13 +205,7 @@ pub fn annotate(paths: Vec<std::path::PathBuf>) -> Result<()> {
     for (i, line) in BufReader::new(File::open(&paths[0])?).lines().enumerate() {
         let mut row: Value = serde_json::from_str(&line?)?;
         let hint = hints.remove(&i).ok_or("missing translation")?;
-        row.as_object_mut()
-            .ok_or("invalid record")?
-            .entry("intents")
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .ok_or("expected intent array")?
-            .push(json!(hint));
+        attach(&mut row, &hint)?;
         rows.push(row);
     }
     if !hints.is_empty() {
@@ -281,4 +275,38 @@ fn fragments_are_not_new_pages() {
         identity("https://example.org/a/").unwrap(),
         identity("https://example.org/a").unwrap()
     );
+}
+
+pub(super) fn accepted(gold: &[String], url: &str) -> bool {
+    gold.iter()
+        .any(|u| metrics::canonical(u) == metrics::canonical(url))
+}
+fn attach(row: &mut Value, hint: &str) -> Result<()> {
+    let doc = if row.get("doc").is_some() {
+        &mut row["doc"]
+    } else {
+        row
+    };
+    doc.as_object_mut()
+        .ok_or("invalid record")?
+        .entry("intents")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or("expected intent array")?
+        .push(json!(hint));
+    Ok(())
+}
+#[test]
+fn wrapped_annotations_are_searchable() {
+    let mut record = json!({"outcome":"ok","doc":{"url":"https://example.org","content":"text","intents":["existing"]}});
+    attach(&mut record, "接続終了").unwrap();
+    assert_eq!(record["doc"]["intents"], json!(["existing", "接続終了"]));
+    assert!(record.get("intents").is_none());
+}
+#[test]
+fn accepted_fragment_is_not_a_negative() {
+    let gold = vec!["/open".into(), "/close#usage".into()];
+    assert!(accepted(&gold, "/close"));
+    assert!(accepted(&gold, "/close#other"));
+    assert!(!accepted(&gold, "/close/"));
 }
