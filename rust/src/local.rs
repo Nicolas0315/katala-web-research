@@ -577,6 +577,7 @@ fn evidence_excludes_rejected_concepts() {
 
 mod crawl_sync;
 mod intent;
+mod learn;
 mod metrics;
 mod native_search;
 #[cfg(feature = "neural")]
@@ -627,6 +628,15 @@ fn main() -> Result<()> {
     }
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "check-split" {
+        return learn::check_split(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-ranker" {
+        return learn::fit(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "annotate" {
+        return learn::annotate(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "fit-intent" {
         return intent::fit(args.next().ok_or("missing examples")?.as_ref());

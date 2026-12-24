@@ -5,6 +5,8 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 #[derive(Default)]
 pub struct Index {
     intent: Option<intent::Model>,
+    ranker: Option<learn::Ranker>,
+    paths: HashMap<String, Vec<usize>>,
     goals: Vec<intent::Goal>,
     hosts: Vec<String>,
     views: Vec<String>,
@@ -149,6 +151,14 @@ impl Index {
         if let Some(path) = std::env::var_os("KWR_INTENT_MODEL") {
             idx.intent = Some(serde_json::from_reader(File::open(path)?)?);
         }
+        if let Some(path) = std::env::var_os("KWR_RANKER") {
+            idx.ranker = Some(serde_json::from_reader(File::open(path)?)?);
+            for (i, (url, _, _)) in idx.docs.iter().enumerate() {
+                for w in learn::concepts(url) {
+                    idx.paths.entry(w).or_default().push(i);
+                }
+            }
+        }
         Ok(idx)
     }
     #[cfg(feature = "neural")]
@@ -196,6 +206,9 @@ impl Index {
                 *s += intent.affinity(*doc);
             }
         }
+        if let Some(r) = &self.ranker {
+            r.apply(&keys, &self.paths, &mut score);
+        }
         let mut hits: Vec<_> = score
             .into_iter()
             .enumerate()
@@ -232,9 +245,9 @@ impl Index {
             hits.truncate(if gap > 0.08 {
                 5
             } else if gap < 0.015 {
-                9
+                14
             } else {
-                7
+                11
             });
         }
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
