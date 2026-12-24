@@ -575,6 +575,12 @@ fn evidence_excludes_rejected_concepts() {
     );
 }
 
+mod crawl_sync;
+mod intent;
+mod metrics;
+mod native_search;
+#[cfg(feature = "neural")]
+mod neural;
 mod projection;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -610,6 +616,88 @@ fn main() -> Result<()> {
                 find(&db, &m)
             };
             println!("{}", output.unwrap_or(Value::Null));
+        }
+        return Ok(());
+    }
+    if mode == "score-trace" {
+        return metrics::run(
+            args.next().ok_or("labels")?.as_ref(),
+            args.next().ok_or("trace")?.as_ref(),
+        );
+    }
+    if mode == "expand" {
+        return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-intent" {
+        return intent::fit(args.next().ok_or("missing examples")?.as_ref());
+    }
+    if mode == "crawl-sync" {
+        let a = args
+            .map(|x| x.into_string().map_err(|_| "bad argument"))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if a.len() != 4 {
+            return Err("crawl-sync BIN URL PATH LIMIT".into());
+        }
+        return crawl_sync::sync(a[0].as_ref(), &a[1], a[2].as_ref(), a[3].parse()?);
+    }
+    if mode == "native" {
+        let path = std::path::PathBuf::from(args.next().ok_or("missing input")?);
+        #[cfg(feature = "neural")]
+        let model = args.next();
+        #[cfg(feature = "neural")]
+        let cache = args.next();
+        if args.next().is_some() {
+            return Err("unexpected arguments".into());
+        }
+        let load = || -> Result<native_search::Index> {
+            let index = native_search::Index::load(&path)?;
+            #[cfg(feature = "neural")]
+            if let Some(dir) = &model {
+                return index.neural(
+                    dir.as_ref(),
+                    cache.as_deref().ok_or("missing cache")?.as_ref(),
+                );
+            }
+            Ok(index)
+        };
+        let stamp = || std::fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.len())));
+        let mut last = stamp()?;
+        let mut index = load()?;
+        for line in lines {
+            let m = serde_json::from_str::<Value>(&line?).unwrap_or_else(|_| json!({"id":null}));
+            if m.get("id").is_some() {
+                let current = stamp();
+                if let Ok(next) = current.as_ref()
+                    && *next != last
+                {
+                    match load() {
+                        Ok(replacement) => {
+                            index = replacement;
+                            last = *next;
+                        }
+                        Err(_) => eprintln!("Index reload failed; withholding stale results"),
+                    }
+                }
+                let ready = current.is_ok_and(|v| v == last);
+                let mut handler = |q: &Value| {
+                    let start = std::time::Instant::now();
+                    let result = if ready {
+                        index.search(q)
+                    } else {
+                        Ok(
+                            json!({"queries":[q],"results":[],"external_attempted":false,"warnings":["index unavailable"],"evidence":"missing"}),
+                        )
+                    };
+                    if std::env::var_os("KWR_RECEIPTS").is_some() {
+                        eprintln!(
+                            "{}",
+                            json!({"schema":"kwr.search.v1","index_ready":ready,"ok":result.is_ok(),"elapsed_us":start.elapsed().as_micros(),"count":result.as_ref().ok().and_then(|v|v["results"].as_array()).map(Vec::len)})
+                        );
+                    }
+                    result
+                };
+                println!("{}", dispatch(&m, &mut handler)?);
+            }
         }
         return Ok(());
     }
