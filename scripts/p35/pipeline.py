@@ -170,6 +170,7 @@ class Pipeline:
             # keeps the first row, just like stable full sorting.
             self.page_index = np.unique(urls, return_inverse=True)[1].reshape(-1)
             self.page_count = len(set(urls))
+            self.has_supplement = bool({"cargo", "edition-guide", "style-guide"}.intersection(self.section_buckets))
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -337,7 +338,7 @@ class Pipeline:
                         "embedded-book": 5,
                         "rustdoc": 5,
                     }
-                    if not bilingual_sections.MANUAL.search(parallel_terms.positive(requests[i].query)):
+                    if not self.has_supplement:
                         limits.update(lesson=11, reference=12, library=9, manual=4, cargo=0)
                         limits["edition-guide"] = limits["style-guide"] = 0
                     maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
