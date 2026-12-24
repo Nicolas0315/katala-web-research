@@ -237,14 +237,13 @@ pub fn expand(paths: Vec<std::path::PathBuf>) -> Result<()> {
             {
                 return Err("expected filtered HTTPS snapshot".into());
             }
-            let fresh = seen.insert(
-                url.split('#')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches('/')
-                    .to_owned(),
-            );
-            if n == 0 || (fresh && v["content"].as_str().is_some_and(|s| !s.trim().is_empty())) {
+            if n > 0 && v["content"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                continue;
+            }
+            let mut key = u;
+            key.set_fragment(None);
+            let fresh = seen.insert(key);
+            if n == 0 || fresh {
                 writeln!(tmp, "{}", line.trim_end_matches('\n'))?;
             }
         }
@@ -262,5 +261,24 @@ fn expand_once_per_url() -> Result<()> {
     expand(paths.clone())?;
     assert_eq!(fs::read_to_string(&output)?.lines().count(), 1);
     assert!(expand(paths).is_err());
+    Ok(())
+}
+#[test]
+fn keep_path_and_query_slashes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("base");
+    let extra = dir.path().join("extra");
+    let out = dir.path().join("out");
+    fs::write(&input, "")?;
+    let mut rows = String::new();
+    for suffix in ["p", "p/", "p/#a", "p?prefix=", "p?prefix=/"] {
+        rows.push_str(&format!(
+            "{}\n",
+            json!({"url":format!("https://example.org/{suffix}"),"content":"test"})
+        ));
+    }
+    fs::write(&extra, rows)?;
+    expand(vec![out.clone(), input, extra])?;
+    assert_eq!(fs::read_to_string(out)?.lines().count(), 4);
     Ok(())
 }
