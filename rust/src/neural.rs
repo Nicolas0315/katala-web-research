@@ -8,9 +8,14 @@ use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 use tokenizers::Tokenizer;
 fn read(dir: &Path, base: bool) -> Result<(Tokenizer, Config, VarBuilder<'static>)> {
-    let tok = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
+    let mut tok = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
     let mut config: Value = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
     if !base {
+        tok.with_truncation(Some(tokenizers::TruncationParams {
+            max_length: 64,
+            ..Default::default()
+        }))
+        .map_err(|e| e.to_string())?;
         config["label2id"] = json!({"LABEL_0":"0"});
     }
     let cfg: Config = serde_json::from_value(config)?;
@@ -152,4 +157,16 @@ impl Models {
         }
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "requires local reranker weights in KWR_MODELS"]
+fn long_query_retains_document_tokens() -> Result<()> {
+    let dir = std::path::PathBuf::from(std::env::var_os("KWR_MODELS").unwrap());
+    let (tok, _, _) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
+    let q = "検索したい文章".repeat(60);
+    let (x, _) = batch(&tok, &[(&q, Some("犬")), (&q, Some("海"))], 64)?;
+    let rows = x.to_vec2::<u32>()?;
+    assert_ne!(rows[0], rows[1]);
+    Ok(())
 }
