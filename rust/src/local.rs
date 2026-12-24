@@ -211,7 +211,14 @@ fn rank(m: &Value) -> Result<Value> {
             + 0.88 / (1.0 + i as f64 * 0.18)
             + 0.05 * overlap.min(8) as f64;
         let url = h["url"].as_str().unwrap_or_default();
-        let bonus = if !manual.is_empty() && url.contains(manual) {
+        let bonus = if url.contains("/book/") && !query.contains("入門") {
+            -0.55
+        } else if url.contains("/platform-support/")
+            && !query.contains("環境向け")
+            && !query.contains("アーキテクチャ")
+        {
+            -0.45
+        } else if !manual.is_empty() && url.contains(manual) {
             1.45 + dense
         } else if implementing && url.contains("/rust-by-example/") {
             0.65
@@ -521,9 +528,14 @@ fn evidence_excludes_rejected_concepts() {
     );
 }
 
+mod projection;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
+    if mode == "project" {
+        projection::run(args.next().ok_or("missing weights")?)?;
+        return Ok(());
+    }
     let lines = io::stdin().lock().lines();
     if mode == "sections" {
         let db = Connection::open_with_flags(

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import time
 
 import lightgbm as lgb
@@ -121,6 +122,15 @@ def paired_prefix(model, queries, groups, hints, preliminary, native, summaries,
 
 class Pipeline:
     def __init__(self, root, encoder, cross, screen=None, *, adaptive=False, japanese=None):
+        self.projection = None
+        mode = os.getenv("KWR_PROJECTION", "off")
+        if mode != "off":
+            from projection import Projection
+
+            try:
+                self.projection = Projection(root / "projection.bin", mode)
+            except (ImportError, KeyError, OSError, ValueError, RuntimeError):
+                print("Section projection disabled; using original embeddings", file=sys.stderr, flush=True)
         self.sections = None
         texts = None
         if (root / "sections.npz").is_file():
@@ -273,24 +283,34 @@ class Pipeline:
                     if requests[i].host in ("auto", "doc.rust-lang.org")
                     and bilingual_sections.matches(requests[i].query)
                 ]
-                for i, scores in zip(selected, embeddings[selected] @ vectors.T, strict=True):
+                q = embeddings[selected]
+                if self.projection is not None and selected:
+                    try:
+                        q = self.projection(q)
+                    except (OSError, ValueError, RuntimeError):
+                        self.projection.close()
+                        self.projection = None
+                        print("Section projection unavailable; using original embeddings", file=sys.stderr, flush=True)
+                for i, scores in zip(selected, q @ vectors.T, strict=True):
                     semantic = {}
                     counts = {}
                     shortlist = []
                     # Reserve slots for manuals even when examples dominate.
-                    limits = {"lesson": 16, "reference": 20, "library": 12, "manual": 8, "nomicon": 8}
+                    limits = {"lesson": 16, "reference": 16, "library": 10, "manual": 10, "nomicon": 8, "book": 4}
                     for j in np.argsort(-scores, kind="stable"):
                         family = families[j]
                         bucket = "manual" if family == "lesson" and "/rust-by-example/" not in urls[j] else family
                         if "/nomicon/" in urls[j]:
                             bucket = "nomicon"
+                        if "/book/" in urls[j]:
+                            bucket = "book"
                         if counts.get(bucket, 0) >= limits[bucket] or urls[j] in semantic:
                             continue
                         counts[bucket] = counts.get(bucket, 0) + 1
                         semantic[urls[j]] = [float(scores[j]), family, ids[j]]
                         if (
                             counts[bucket]
-                            <= {"lesson": 2, "manual": 1, "nomicon": 1, "reference": 3, "library": 1}[bucket]
+                            <= {"lesson": 2, "manual": 1, "book": 0, "nomicon": 1, "reference": 3, "library": 1}[bucket]
                         ):
                             shortlist.append(j)
                         if len(semantic) == 64:
