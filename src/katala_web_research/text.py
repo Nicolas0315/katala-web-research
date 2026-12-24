@@ -24,6 +24,8 @@ def normalize_url(url: str) -> str:
 
 
 class SimpleHTMLTextExtractor(HTMLParser):
+    _BLOCK_TAGS = {"p", "li", "section", "article", "div", "h1", "h2", "h3", "h4", "h5", "h6"}
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title_parts: list[str] = []
@@ -37,7 +39,7 @@ class SimpleHTMLTextExtractor(HTMLParser):
             self._skip_depth += 1
         if tag_lower == "title":
             self._in_title = True
-        if tag_lower in {"p", "br", "li", "section", "article", "div", "h1", "h2", "h3"}:
+        if tag_lower == "br" or tag_lower in self._BLOCK_TAGS:
             self.body_parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
@@ -46,7 +48,7 @@ class SimpleHTMLTextExtractor(HTMLParser):
             self._skip_depth -= 1
         if tag_lower == "title":
             self._in_title = False
-        if tag_lower in {"p", "li", "section", "article", "div"}:
+        if tag_lower in self._BLOCK_TAGS:
             self.body_parts.append("\n")
 
     def handle_data(self, data: str) -> None:
