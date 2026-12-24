@@ -244,13 +244,17 @@ impl Index {
         }
         hits.sort_by(order);
         #[cfg(feature = "neural")]
-        if let Some(((lexical, dense, _), bias)) = signals.zip(intent_channel) {
+        if let Some(((lexical, (dense, aux), _), bias)) = signals.zip(intent_channel) {
             let intent_scores: Vec<f64> = bias
                 .iter()
                 .zip(&lexical)
                 .map(|(b, l)| if *b > 0. { b + 0.0001 * l } else { 0. })
                 .collect();
-            hits = fuse(&hits, &score, [&dense, &lexical, &intent_scores]);
+            hits = if aux.is_empty() {
+                fuse(&hits, &score, [&dense, &lexical, &intent_scores])
+            } else {
+                fuse(&hits, &score, [&aux, &dense, &lexical, &intent_scores])
+            };
         }
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {
@@ -283,15 +287,15 @@ impl Index {
             hits.truncate(if gap > 0.08 {
                 5
             } else if gap < 0.015 {
-                14
+                9
             } else {
-                11
+                7
             });
         }
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
-            model.refine(&goal, &self.views, &mut hits)?;
+            model.refine(&goal, &self.views, &self.docs, &mut hits)?;
             hits.sort_by(order);
         }
         hits.truncate(5);
@@ -361,8 +365,12 @@ fn evidence_is_not_automatic_verification() -> Result<()> {
 }
 
 #[cfg(any(test, feature = "neural"))]
-fn fuse(base: &[(usize, f64)], scores: &[f64], channels: [&[f64]; 3]) -> Vec<(usize, f64)> {
-    let mut out: Vec<_> = base.iter().take(52).copied().collect();
+fn fuse<const N: usize>(
+    base: &[(usize, f64)],
+    scores: &[f64],
+    channels: [&[f64]; N],
+) -> Vec<(usize, f64)> {
+    let mut out: Vec<_> = base.iter().take(64 - 4 * N).copied().collect();
     let mut seen: HashSet<_> = out.iter().map(|p| p.0).collect();
     for channel in channels {
         let mut ids: Vec<_> = (0..channel.len())

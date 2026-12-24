@@ -31,6 +31,9 @@ impl Client {
         input.flush()?;
         self.1.read_line(&mut line)?;
         let msg: Value = serde_json::from_str(&line)?;
+        Self::parse(q, msg, start)
+    }
+    fn parse(q: &Value, msg: Value, start: Instant) -> Result<Value> {
         let r: Value = serde_json::from_str(
             msg["result"]["content"][0]["text"]
                 .as_str()
@@ -69,10 +72,11 @@ fn main() -> Result<()> {
     if total == 0 || !total.is_multiple_of(4) {
         return Err(bad());
     }
+    let shared = std::env::var_os("KWR_SHARED").is_some();
     let mut clients = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..if shared { 1 } else { 4 } {
         let mut child = Command::new(&a[0])
-            .arg("native")
+            .arg(if shared { "native-shared" } else { "native" })
             .args(&a[1..4])
             .env_clear()
             .envs(std::env::var_os("KWR_BODY_MODEL").map(|p| ("KWR_BODY_MODEL", p)))
@@ -80,7 +84,7 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_RANKER").map(|p| ("KWR_RANKER", p)))
             .env("KWR_INTENT_MODEL", &a[4])
             .env("KWR_AUDIT", "1")
-            .env("RAYON_NUM_THREADS", "2")
+            .env("RAYON_NUM_THREADS", if shared { "8" } else { "2" })
             .env("PATH", "/nonexistent")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -93,6 +97,36 @@ fn main() -> Result<()> {
     }
     let mut rows = Vec::new();
     for start in (0..total).step_by(4) {
+        if shared {
+            let c = &mut clients[0];
+            let input = c.0.stdin.as_mut().ok_or_else(bad)?;
+            let begin = Instant::now();
+            for i in 0..4 {
+                let q = &labels[(start + i) % labels.len()];
+                writeln!(
+                    input,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":start+i,"method":"tools/call","params":{"name":"katala_search","arguments":{"query":q["query"].as_str().ok_or_else(bad)?}}})
+                )?;
+            }
+            input.flush()?;
+            let mut group = [None, None, None, None];
+            for _ in 0..4 {
+                let mut line = String::new();
+                c.1.read_line(&mut line)?;
+                let m: Value = serde_json::from_str(&line)?;
+                let id = usize::try_from(m["id"].as_u64().ok_or_else(bad)?).map_err(|_| bad())?;
+                let slot = group
+                    .get_mut(id.checked_sub(start).ok_or_else(bad)?)
+                    .ok_or_else(bad)?;
+                if slot.is_some() {
+                    return Err(bad());
+                }
+                *slot = Some(Client::parse(&labels[id % labels.len()], m, begin)?);
+            }
+            rows.extend(group.into_iter().flatten());
+            continue;
+        }
         let barrier = &Barrier::new(4);
         std::thread::scope(|scope| -> Result<()> {
             let batch = clients
