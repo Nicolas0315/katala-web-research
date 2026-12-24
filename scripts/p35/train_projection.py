@@ -16,9 +16,26 @@ def fit(x, y):
     return np.linalg.solve(gram + 0.35 * np.eye(len(gram)), x.T @ (y - x)).astype("<f4")
 
 
+def contrastive_target(query, passages, positive_count):
+    """Pull a goal toward its best matching paragraphs against distinct wrong pages."""
+    if not 0 < positive_count < len(passages):
+        raise ValueError("Need both positive and negative passages")
+    logits = (passages @ query) / 0.055
+
+    def probabilities(values):
+        mass = np.exp(values - values.max())
+        return mass / mass.sum()
+
+    # Gradient of log probability of the set of relevant passages.
+    positive = probabilities(logits[:positive_count]) @ passages[:positive_count]
+    background = probabilities(logits) @ passages
+    return query + 0.65 * (positive - background)
+
+
 def train(labels, index, model, out):
     with np.load(index, allow_pickle=False) as data:
         vectors = data["vectors"]
+        page_urls = data["urls"].tolist()
         pages = {}
         for i, u in enumerate(data["urls"].tolist()):
             pages.setdefault(u, []).append(i)
@@ -40,19 +57,20 @@ def train(labels, index, model, out):
         r = labels_by_pair[pair]
         scores = vectors @ q
         positives = [i for u in r["gold"] for i in pages.get(u, ())]
-        pos = max(positives, key=scores.__getitem__)
-        scores[positives] = -np.inf
-        neg = int(scores.argmax())
-        if not np.isfinite(scores[neg]):
-            raise ValueError("No distinct negative page")
+        best = sorted(positives, key=scores.__getitem__, reverse=True)[:3]
+        negatives = {}
         wrong = r.get("wrong")
         if isinstance(wrong, str) and wrong in pages and wrong not in r["gold"]:
-            neg = max(pages[wrong], key=scores.__getitem__)
+            negatives[wrong] = max(pages[wrong], key=scores.__getitem__)
             used += 1
-        direction = vectors[pos] - vectors[neg]
-        # Hinge on the cosine margin, with a bounded step for near-duplicate passages.
-        step = np.clip((0.12 - q @ direction) / (direction @ direction + 1e-6), 0, 0.8)
-        targets.append(q + step * direction)
+        relevant = set(r["gold"])
+        for k in np.argsort(-scores, kind="stable"):
+            url = page_urls[k]
+            if url not in relevant:
+                negatives.setdefault(url, k)
+            if len(negatives) >= 12:
+                break
+        targets.append(contrastive_target(q, vectors[best + list(negatives.values())], len(best)))
     print("observed wrong leaders", used)
     y = np.stack(targets)
     w = fit(x, y)

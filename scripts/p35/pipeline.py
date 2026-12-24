@@ -17,6 +17,16 @@ STAGES = ("pool", "short", "first")
 WIDTH = 8
 
 
+def passage_order(scores, winners, window=256):
+    values = scores[winners]
+    if len(winners) > window:
+        edge = np.partition(values, -window)[-window]
+        head = winners[values >= edge]
+        yield from head[np.argsort(-scores[head], kind="stable")]
+        winners = winners[values < edge]
+    yield from winners[np.argsort(-scores[winners], kind="stable")]
+
+
 def need_cross(semantic, mode):
     """Use the auxiliary model only for close page competitors."""
     if mode == "off" or len(semantic) < 2:
@@ -131,6 +141,7 @@ class Pipeline:
                 self.projection = Projection(root / "projection.bin", mode)
             except (ImportError, KeyError, OSError, ValueError, RuntimeError):
                 print("Section projection disabled; using original embeddings", file=sys.stderr, flush=True)
+        self.metric = None
         self.sections = None
         texts = None
         if (root / "sections.npz").is_file():
@@ -145,10 +156,38 @@ class Pipeline:
                         data["ids"].tolist(),
                     )
         if self.sections:
-            _, urls, families, _ = self.sections
+            vectors, urls, families, _ = self.sections
+            metric_path = root / "metric.npy"
+            if os.getenv("KWR_PASSAGE_METRIC", "1") == "1" and metric_path.is_file():
+                weights = np.load(metric_path, allow_pickle=False)
+                if (
+                    weights.shape != (vectors.shape[1],)
+                    or weights.dtype != np.float32
+                    or not np.isfinite(weights).all()
+                    or not np.all((weights > 0) & (weights < 3))
+                ):
+                    raise ValueError("Invalid passage metric")
+                # Fold the document side of the weighted cosine into the read-only index once.
+                scaled = vectors * np.sqrt(weights)
+                scaled /= np.maximum(np.linalg.norm(scaled, axis=1, keepdims=True), 1e-8)
+                self.sections = (scaled, urls, families, self.sections[3])
+                self.metric = np.sqrt(weights)
             self.section_buckets = [
                 next(
-                    (k for k in ("nomicon", "book", "rustc", "embedded-book", "rustdoc") if f"/{k}/" in u),
+                    (
+                        k
+                        for k in (
+                            "nomicon",
+                            "book",
+                            "rustc",
+                            "embedded-book",
+                            "rustdoc",
+                            "cargo",
+                            "edition-guide",
+                            "style-guide",
+                        )
+                        if f"/{k}/" in u
+                    ),
                     "manual" if f == "lesson" and "/rust-by-example/" not in u else f,
                 )
                 for u, f in zip(urls, families, strict=True)
@@ -157,6 +196,7 @@ class Pipeline:
             # keeps the first row, just like stable full sorting.
             self.page_index = np.unique(urls, return_inverse=True)[1].reshape(-1)
             self.page_count = len(set(urls))
+            self.has_supplement = bool({"cargo", "edition-guide", "style-guide"}.intersection(self.section_buckets))
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -305,26 +345,36 @@ class Pipeline:
                         self.projection.close()
                         self.projection = None
                         print("Section projection unavailable; using original embeddings", file=sys.stderr, flush=True)
+                if selected and self.metric is not None:
+                    q = q * self.metric
+                    q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-8)
                 for i, scores in zip(selected, q @ vectors.T, strict=True):
                     semantic = {}
                     counts = {}
                     shortlist = []
                     # Reserve slots for manuals even when examples dominate.
                     limits = {
-                        "lesson": 11,
-                        "reference": 12,
-                        "library": 9,
-                        "manual": 4,
+                        "lesson": 8,
+                        "reference": 9,
+                        "library": 7,
+                        "manual": 2,
+                        "cargo": 6,
+                        "edition-guide": 2,
+                        "style-guide": 2,
                         "nomicon": 8,
                         "book": 4,
                         "rustc": 6,
                         "embedded-book": 5,
                         "rustdoc": 5,
                     }
+                    if not self.has_supplement:
+                        limits.update(lesson=11, reference=12, library=9, manual=4, cargo=0)
+                        limits["edition-guide"] = limits["style-guide"] = 0
                     maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
                     np.maximum.at(maxima, self.page_index, scores)
                     winners = np.flatnonzero(scores == maxima[self.page_index])
-                    for j in winners[np.argsort(-scores[winners], kind="stable")]:
+                    # Include all ties at the boundary; only sort the tail if a quota still needs it.
+                    for j in passage_order(scores, winners):
                         family = families[j]
                         bucket = self.section_buckets[j]
                         if counts.get(bucket, 0) >= limits[bucket] or urls[j] in semantic:
@@ -336,6 +386,9 @@ class Pipeline:
                             <= {
                                 "lesson": 2,
                                 "manual": 1,
+                                "cargo": 1,
+                                "edition-guide": 1,
+                                "style-guide": 1,
                                 "book": 0,
                                 "rustc": 1,
                                 "embedded-book": 1,

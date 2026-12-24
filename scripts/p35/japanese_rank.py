@@ -107,7 +107,14 @@ class Japanese:
         if any(len(g.ids) < width for g in groups):
             raise ValueError("Too few paired candidates")
         pairs = [[docs[j] for j in g.ids[:width]] for g in groups]
-        batch = self.batch(queries, pairs, capacity=4 * width)
+        # Avoid padding sparse batches to 28 pairs. Keep a bounded set of shapes.
+        slots = 1 if len(groups) == 1 else 2 if len(groups) == 2 else 4
+        batch = self.batch(queries, pairs, capacity=slots * width)
+        # Reuse a small set of shapes and discard padding only when every row fits.
+        for n in (64, 80):
+            if not np.any(batch[:, n:] != 3):
+                batch = np.ascontiguousarray(batch[:, :n])
+                break
         z = np.asarray(self.inference(mx.array(batch)))
         return z[: len(groups) * width].reshape(len(groups), width)
 
@@ -138,13 +145,17 @@ class Japanese:
             def rope(v, i=i):
                 return mx.fast.rope(v, d, traditional=False, base=10000.0 if i % 3 else 160000.0, scale=1.0, offset=0)
 
-            ctx = mx.fast.scaled_dot_product_attention(
-                rope(fused[0]), rope(fused[1]), fused[2], scale=d**-0.5, mask=local if i % 3 else mask
-            )
-            ctx = ctx.transpose(0, 2, 1, 3).reshape(b, n, -1)
+            attention_mask = local if i % 3 else mask
+            queries = fused[0]
             if pool_only and i + 1 == self.cfg["num_hidden_layers"]:
-                # Keep complete keys, values and masks. Discard only unused outputs.
-                ctx, x = ctx[:, :1], x[:, :1]
+                # Only the first query contributes to the pooled output. Keep all keys and values.
+                queries = queries[:, :, :1, :]
+                attention_mask = attention_mask[:, :, :1, :]
+                x = x[:, :1]
+            ctx = mx.fast.scaled_dot_product_attention(
+                rope(queries), rope(fused[1]), fused[2], scale=d**-0.5, mask=attention_mask
+            )
+            ctx = ctx.transpose(0, 2, 1, 3).reshape(b, x.shape[1], -1)
             x = x + linear(ctx, p + "attn.Wo")
             a, g = mx.split(linear(norm(x, p + "mlp_norm"), p + "mlp.Wi"), 2, axis=-1)
             x = x + linear(nn.gelu(a) * g, p + "mlp.Wo")

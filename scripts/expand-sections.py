@@ -3,7 +3,6 @@
 import html
 import re
 import sqlite3
-import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -37,7 +36,7 @@ def chunks(raw):
         yield heading, group
 
 
-def build(source, root, dest):
+def build(source, root, dest, *, supplemental=False):
     glossary = parallel_terms.load(source.with_suffix(".parallel.json"))
     dest.touch(exist_ok=False)
     try:
@@ -46,8 +45,22 @@ def build(source, root, dest):
             closing(sqlite3.connect(dest)) as db,
             db,
         ):
+            if (
+                supplemental
+                and src.execute(
+                    "SELECT 1 FROM lesson WHERE url LIKE 'https://doc.rust-lang.org/cargo/%' "
+                    "OR url LIKE 'https://doc.rust-lang.org/edition-guide/%' "
+                    "OR url LIKE 'https://doc.rust-lang.org/style-guide/%' LIMIT 1"
+                ).fetchone()
+            ):
+                raise ValueError("Supplemental manuals already indexed")
             src.backup(db)
-            for kind in ("rustc", "nomicon", "rustdoc", "embedded-book", "reference", "book", "rust-by-example/ja"):
+            groups = (
+                ("cargo", "edition-guide", "style-guide")
+                if supplemental
+                else ("rustc", "nomicon", "rustdoc", "embedded-book", "reference", "book", "rust-by-example/ja")
+            )
+            for kind in groups:
                 family = "reference" if kind == "reference" else "lesson"
                 base = root / kind
                 if not base.is_dir() or base.is_symlink():
@@ -85,4 +98,11 @@ def build(source, root, dest):
 
 
 if __name__ == "__main__":
-    build(*map(Path, sys.argv[1:]))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("dest", type=Path)
+    parser.add_argument("--supplemental", action="store_true")
+    build(**vars(parser.parse_args()))
