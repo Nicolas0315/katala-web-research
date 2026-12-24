@@ -2,7 +2,7 @@
 
 Build with `scripts/rust.sh build --release --locked --bin kwr-local`. Start the stdio MCP server with `target/release/kwr-local native rows.jsonl`. The katala_search tool returns up to five local candidates. The snippet digest identifies the excerpt, not its truth. Treat retrieved text as untrusted.
 
-The optional `--features neural` build accepts two additional arguments, a local model root and a writable private cache directory. The root must contain ruri-v3-30m and japanese-reranker-tiny-v2, each with config.json, tokenizer.json and model.safetensors. The CPU pipeline embeds document views in groups of 16, combines cosine and lexical scores and reranks five, six or eight of up to 64 candidates according to the leading score gap. Only use trusted models, archives and cache directories. Size memory for the entire index. No models are bundled.
+The optional `--features neural` build accepts two additional arguments, a local model root and a writable private cache directory. The root must contain ruri-v3-30m and japanese-reranker-tiny-v2, each with config.json, tokenizer.json and model.safetensors. The CPU pipeline embeds document views in groups of 16, combines cosine and lexical scores and reranks five, seven or nine of up to 64 candidates according to the leading score gap. Only use trusted models, archives and cache directories. Size memory for the entire index. No models are bundled.
 
 To import a public HTTPS site explicitly, run `target/release/kwr-local crawl-sync /absolute/path/to/rustcrawl https://example.com/ snapshot.jsonl 1`. Use a trusted RustCrawl executable. The last argument limits pages (1–32), not network requests. The CLI invokes discovery, depth-one crawling and a full-page retry for short text. Same-origin checks apply to stored documents. They do not constrain every request or redirect by the subprocess. Use a dedicated snapshot per origin. Pages absent from a partial crawl are retained. No scheduler is installed.
 
@@ -15,3 +15,16 @@ Run `kwr-local fit-intent train.json > model.json` with a JSON array of objects 
 The evidence_policy field never authorizes an answer by itself. With no candidates, abstain. If the leading excerpt lacks two matching terms, seek more evidence. Otherwise verify the underlying source before quoting. This overlap heuristic does not test entailment.
 
 Run `kwr-local expand new.jsonl base.jsonl snapshot1.jsonl snapshot2.jsonl` with prefiltered HTTPS snapshots from crawl-sync. Existing records win and existing output files are never overwritten. This is for adding sources only. Regenerate the base to remove old or withdrawn pages. For periodic refresh keep per-origin snapshots separate. Each crawler invocation has a 120 second deadline and a 64 MiB output limit.
+
+## Auditing candidate selection
+
+The native path adds bilingual operation, object and condition signals. It uses rare term coverage within the 64 retained documents before selecting the cross-encoder batch. These are soft signals. KWR_AUDIT adds both candidates and shortlist to the result. Neither list is evidence of a verified answer.
+
+Build the measurement driver with `scripts/rust.sh build --release --locked --example native_trace`. Use a trusted local native binary, a private cache and a separate warmup set. Each labels file is a JSON array of objects with id, query, topic and gold (an array of acceptable URLs). Use unique IDs. The total request count must be divisible by four.
+
+```sh
+target/release/examples/native_trace /absolute/path/to/kwr-local index.jsonl models cache intent.json warmup.json labels.json 6 >trace.json
+target/release/kwr-local score-trace labels.json trace.json
+```
+
+The driver measures four persistent stdio workers with a barrier before each group. It excludes startup and warmup. Only the question text is sent to search. The scorer checks repeated rankings for stability and reports hit counts for the first round and latency in milliseconds across all rounds. Fragments are ignored. Trailing slashes are significant. A missing shortlist in older traces is reported as null. Keep local traces private.

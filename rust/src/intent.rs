@@ -77,3 +77,91 @@ fn intent_abstains_on_unseen_terms() {
     );
     assert!(m.predict(&native_search::tokens("再起動")).is_none());
 }
+
+// Match operation, object and constraint separately. Unknown slots are neutral.
+#[derive(Clone, Copy, Default)]
+pub struct Goal([u32; 3]);
+impl Goal {
+    pub fn parse(text: &str) -> Self {
+        static PATTERNS: LazyLock<Vec<regex::RegexSet>> = LazyLock::new(|| {
+            [
+                &[
+                    "作成|生成|新規|create|generate",
+                    "読[みむ]|取得|取り出|参照|read|get|fetch",
+                    "変更|更新|置き換|設定|update|set|modify",
+                    "削除|消去|取り除|delete|remove|drop",
+                    "検証|確認|判定|check|valid|test",
+                    "終了|閉じ|解放|close|free|finish",
+                    "変換|convert|cast",
+                    "比較|並べ|sort|compare",
+                    "追加|挿入|append|insert",
+                    "監視|通知|検知|watch|listen|event",
+                ][..],
+                &[
+                    "型|type",
+                    "配列|行列|array|matrix",
+                    "乱数|分布|random|distribution",
+                    "接続|connection|connect",
+                    "データベース|database",
+                    "ファイル|file",
+                    "文字列|string",
+                    "関数|function",
+                    "例外|エラー|error|exception",
+                    "画面|表示|display|screen",
+                    "イベント|event",
+                    "権限|許可|permission",
+                    "引数|パラメータ|argument|parameter",
+                    "時刻|日付|日時|date|time",
+                    "列名|カラム|column",
+                    "メモリ|memory",
+                    "クラス|class",
+                    "属性|プロパティ|property|attribute",
+                    "利用者|ユーザ|user",
+                    "要求|リクエスト|request",
+                ][..],
+                &[
+                    "非同期|async",
+                    "同時|並行|並列|concurrent|parallel",
+                    "自動|automatic",
+                    "一時|temporary",
+                    "既定|初期値|デフォルト|default",
+                    "読み取り専用|read.only",
+                    "複数|一括|multiple|batch",
+                    "安全|safe",
+                    "重複|duplicate|unique",
+                ][..],
+            ]
+            .iter()
+            .map(|p| regex::RegexSet::new(*p).unwrap())
+            .collect()
+        });
+        let text = text.to_lowercase();
+        Self(std::array::from_fn(|i| {
+            PATTERNS[i]
+                .matches(&text)
+                .into_iter()
+                .fold(0, |bits, k| bits | (1 << k))
+        }))
+    }
+    pub fn affinity(self, doc: Self) -> f64 {
+        [0.012, 0.032, 0.019]
+            .into_iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let a = self.0[i];
+                let b = doc.0[i];
+                let overlap = (a & b).count_ones() as f64;
+                w * overlap / ((a.count_ones() * b.count_ones()).max(1) as f64).sqrt()
+            })
+            .sum()
+    }
+}
+#[test]
+fn operation_and_constraint_break_object_ties() {
+    let q = Goal::parse("接続を非同期で閉じる");
+    assert!(
+        q.affinity(Goal::parse("async close connection"))
+            > q.affinity(Goal::parse("create connection"))
+    );
+    assert_eq!(Goal::parse("未知").affinity(q), 0.);
+}

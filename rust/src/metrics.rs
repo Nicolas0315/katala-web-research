@@ -1,0 +1,96 @@
+//! Score recorded native MCP responses independently of retrieval.
+use super::*;
+use serde::Deserialize;
+#[derive(Deserialize)]
+struct Label {
+    id: String,
+    gold: Vec<String>,
+}
+#[derive(Deserialize)]
+struct Row {
+    id: String,
+    ms: f64,
+    urls: Vec<String>,
+    candidates: Vec<String>,
+    shortlist: Option<Vec<String>>,
+}
+fn canonical(s: &str) -> &str {
+    s.split('#').next().unwrap_or_default()
+}
+fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
+    let n = labels.len();
+    if n == 0
+        || rows.is_empty()
+        || !rows.len().is_multiple_of(n)
+        || labels.iter().map(|x| &x.id).collect::<HashSet<_>>().len() != n
+    {
+        return Err("invalid evaluation set".into());
+    }
+    let mut ms = Vec::new();
+    let mut counts = [0; 4];
+    let audited = rows[0].shortlist.is_some();
+    for (i, r) in rows.iter().enumerate() {
+        let l = &labels[i % n];
+        let first = &rows[i % n];
+        let subset = |a: &[String], b: &[String]| a.iter().all(|u| b.contains(u));
+        let short = r.shortlist.as_ref().unwrap_or(&r.candidates);
+        if l.id != r.id
+            || l.gold.is_empty()
+            || r.ms < 0.
+            || r.urls.len() > 5
+            || r.candidates.len() > 64
+            || !subset(short, &r.candidates)
+            || !subset(&r.urls, short)
+            || audited != r.shortlist.is_some()
+            || r.urls != first.urls
+            || r.candidates != first.candidates
+            || r.shortlist != first.shortlist
+        {
+            return Err("inconsistent trace".into());
+        }
+        ms.push(r.ms);
+        if i < n {
+            for (count, list) in counts.iter_mut().zip([
+                &r.candidates[..],
+                &short[..],
+                &r.urls[..],
+                &r.urls[..r.urls.len().min(1)],
+            ]) {
+                *count += usize::from(
+                    list.iter()
+                        .any(|u| l.gold.iter().any(|g| canonical(u) == canonical(g))),
+                );
+            }
+        }
+    }
+    ms.sort_by(f64::total_cmp);
+    let len = ms.len();
+    Ok(
+        json!({"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
+    )
+}
+pub fn run(labels: &std::path::Path, trace: &std::path::Path) -> Result<()> {
+    let ls: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let rs: Vec<Row> = serde_json::from_reader(std::fs::File::open(trace)?)?;
+    println!("{}", evaluate(&ls, &rs)?);
+    Ok(())
+}
+#[test]
+fn detects_lost_candidate_and_bad_trace() {
+    let ls = [Label {
+        id: "q".into(),
+        gold: vec!["a#section".into()],
+    }];
+    let mut rs = [Row {
+        id: "q".into(),
+        urls: vec![],
+        ms: 3.,
+        candidates: vec!["a".into()],
+        shortlist: Some(vec![]),
+    }];
+    let v = evaluate(&ls, &rs).unwrap();
+    assert_eq!(v["candidate"], 1);
+    assert_eq!(v["shortlist"], 0);
+    rs[0].urls.push("b".into());
+    assert!(evaluate(&ls, &rs).is_err());
+}

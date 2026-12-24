@@ -5,6 +5,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 #[derive(Default)]
 pub struct Index {
     intent: Option<intent::Model>,
+    goals: Vec<intent::Goal>,
     hosts: Vec<String>,
     views: Vec<String>,
     #[cfg(feature = "neural")]
@@ -112,6 +113,7 @@ impl Index {
             "検索文書: {goals} {title} {}",
             body.chars().take(150).collect::<String>()
         ));
+        self.goals.push(intent::Goal::parse(&self.views[id]));
         self.docs
             .push((url.into(), title.into(), body.chars().take(360).collect()));
         Ok(())
@@ -161,7 +163,7 @@ impl Index {
         }
         if positive(raw).trim().is_empty() {
             return Ok(
-                json!({"queries":[raw],"results":[],"external_attempted":false,"warnings":[],"candidates":[],"evidence":"missing","evidence_policy":{"allow_claim":false,"next":"abstain"}}),
+                json!({"queries":[raw],"results":[],"external_attempted":false,"warnings":[],"candidates":[],"shortlist":[],"evidence":"missing","evidence_policy":{"allow_claim":false,"next":"abstain"}}),
             );
         }
         let mut score = vec![0.; self.docs.len()];
@@ -184,8 +186,14 @@ impl Index {
         if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
                 if *s > 0. && h == domain {
-                    *s += 0.14 * margin
+                    *s += 0.04 * margin
                 }
+            }
+        }
+        let intent = intent::Goal::parse(&goal);
+        for (s, doc) in score.iter_mut().zip(&self.goals) {
+            if *s > 0. {
+                *s += intent.affinity(*doc);
             }
         }
         let mut hits: Vec<_> = score
@@ -201,15 +209,37 @@ impl Index {
         hits.sort_by(order);
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
-        if let Some(model) = &self.models {
+        if self.models.is_some() {
+            // Let strong multi-term matches compete before the expensive rerank.
+            let mut support = vec![0.; self.docs.len()];
+            for k in &keys {
+                if let Some(list) = self
+                    .postings
+                    .get(k)
+                    .filter(|l| l.len() < self.docs.len() / 20)
+                {
+                    let weight = ((self.docs.len() + 1) as f64 / (list.len() + 1) as f64).ln();
+                    for &(id, _) in list {
+                        support[id] += weight;
+                    }
+                }
+            }
+            for (id, s) in &mut hits {
+                *s += 0.0003 * support[*id].min(90.);
+            }
+            hits.sort_by(order);
             let gap = hits.first().zip(hits.get(1)).map_or(1., |(a, b)| a.1 - b.1);
             hits.truncate(if gap > 0.08 {
                 5
             } else if gap < 0.015 {
-                8
+                9
             } else {
-                6
+                7
             });
+        }
+        let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
+        #[cfg(feature = "neural")]
+        if let Some(model) = &self.models {
             model.refine(&goal, &self.views, &mut hits)?;
             hits.sort_by(order);
         }
@@ -233,6 +263,7 @@ impl Index {
         });
         response["evidence_policy"] = json!({"allow_claim":false,"next":if hits.is_empty(){"abstain"}else if supported{"verify_source"}else{"seek_more_evidence"}});
         if std::env::var_os("KWR_AUDIT").is_some() {
+            response["shortlist"] = json!(shortlist);
             response["candidates"] = json!(candidates);
         }
         Ok(response)
