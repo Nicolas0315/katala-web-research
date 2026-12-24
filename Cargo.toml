@@ -122,3 +122,21 @@ path = "rust/tests/evaluation.rs"
 [[bin]]
 name = "kwr-local"
 path = "rust/src/local.rs"
+
+[features]
+neural = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers","dep:tokenizers"]
+
+[dependencies.candle-core]
+version = "0.11.1"
+optional = true
+[dependencies.candle-nn]
+version = "0.11.1"
+optional = true
+[dependencies.candle-transformers]
+version = "0.11.1"
+optional = true
+[dependencies.tokenizers]
+version = "0.23.2"
+default-features = false
+features = ["fancy-regex"]
+optional = true
