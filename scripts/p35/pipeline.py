@@ -148,7 +148,20 @@ class Pipeline:
             _, urls, families, _ = self.sections
             self.section_buckets = [
                 next(
-                    (k for k in ("nomicon", "book", "rustc", "embedded-book", "rustdoc") if f"/{k}/" in u),
+                    (
+                        k
+                        for k in (
+                            "nomicon",
+                            "book",
+                            "rustc",
+                            "embedded-book",
+                            "rustdoc",
+                            "cargo",
+                            "edition-guide",
+                            "style-guide",
+                        )
+                        if f"/{k}/" in u
+                    ),
                     "manual" if f == "lesson" and "/rust-by-example/" not in u else f,
                 )
                 for u, f in zip(urls, families, strict=True)
@@ -157,6 +170,7 @@ class Pipeline:
             # keeps the first row, just like stable full sorting.
             self.page_index = np.unique(urls, return_inverse=True)[1].reshape(-1)
             self.page_count = len(set(urls))
+            self.has_supplement = bool({"cargo", "edition-guide", "style-guide"}.intersection(self.section_buckets))
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -311,16 +325,22 @@ class Pipeline:
                     shortlist = []
                     # Reserve slots for manuals even when examples dominate.
                     limits = {
-                        "lesson": 11,
-                        "reference": 12,
-                        "library": 9,
-                        "manual": 4,
+                        "lesson": 8,
+                        "reference": 9,
+                        "library": 7,
+                        "manual": 2,
+                        "cargo": 6,
+                        "edition-guide": 2,
+                        "style-guide": 2,
                         "nomicon": 8,
                         "book": 4,
                         "rustc": 6,
                         "embedded-book": 5,
                         "rustdoc": 5,
                     }
+                    if not self.has_supplement:
+                        limits.update(lesson=11, reference=12, library=9, manual=4, cargo=0)
+                        limits["edition-guide"] = limits["style-guide"] = 0
                     maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
                     np.maximum.at(maxima, self.page_index, scores)
                     winners = np.flatnonzero(scores == maxima[self.page_index])
@@ -336,6 +356,9 @@ class Pipeline:
                             <= {
                                 "lesson": 2,
                                 "manual": 1,
+                                "cargo": 1,
+                                "edition-guide": 1,
+                                "style-guide": 1,
                                 "book": 0,
                                 "rustc": 1,
                                 "embedded-book": 1,

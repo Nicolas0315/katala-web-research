@@ -92,8 +92,42 @@ static EMBEDDED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("マイコン|組み込み機器|ベアメタル|周辺機器|マイクロコントローラ").unwrap()
 });
 static DOCUMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("ドキュメント生成|文書生成|文書コメント|ドキュメントコメント").unwrap()
+    Regex::new("説明文.{0,14}コード例.*(?:テスト|実行|抽出)|ドキュメント生成|文書生成|文書コメント|ドキュメントコメント")
+        .unwrap()
 });
+static CONDITIONAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("条件付きコンパイル|条件に応じて.*コンパイル|環境に応じて.*コンパイル|関数だけをコンパイル|条件付きで.*コンパイル").unwrap()
+});
+static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("クレート.*(?:公開|ビルド|登録|配布)|パッケージの依存関係|依存関係.*(?:バージョン|パッケージ|クレート)|依存パッケージ|依存先の版|ワークスペース|マニフェスト|パッケージ.*(?:公開|配布|登録|ビルド)|ビルドスクリプト|ビルドプロファイル|ロックファイル|レジストリ.*(?:パッケージ|認証)").unwrap()
+});
+static EDITION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("エディション|言語の版を移行").unwrap());
+static STYLE_GUIDE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("整形規則|整形スタイル|字下げ|インデント|改行位置").unwrap());
+
+fn manual_prior(query: &str) -> &'static str {
+    if CONDITIONAL.is_match(query) {
+        "/rust-by-example/"
+    } else if EDITION.is_match(query) {
+        "/edition-guide/"
+    } else if STYLE_GUIDE.is_match(query) {
+        "/style-guide/"
+    } else if DOCUMENT.is_match(query) {
+        "/rustdoc/"
+    } else if EMBEDDED.is_match(query) {
+        "/embedded-book/"
+    } else if COMPILER.is_match(query) {
+        "/rustc/"
+    } else if PACKAGE.is_match(query) {
+        "/cargo/"
+    } else if SAFETY.is_match(query) {
+        "/nomicon/"
+    } else {
+        ""
+    }
+}
+
 static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("例で|用例|使用例|実例|サンプル|コード例|例を|例から|例に|実装例|例示|具体例|短いコード|見本|試しに|書き方|練習").unwrap()
 });
@@ -156,15 +190,7 @@ fn rank(m: &Value) -> Result<Value> {
     let strong = SPEC.is_match(query) || LIB.is_match(query) || EXAMPLE.is_match(query);
     let mut scored: Vec<(f64, Value)> = Vec::new();
     let tokens = terms(query);
-    let manual = if COMPILER.is_match(query) {
-        "/rustc/"
-    } else if EMBEDDED.is_match(query) {
-        "/embedded-book/"
-    } else if DOCUMENT.is_match(query) {
-        "/rustdoc/"
-    } else {
-        ""
-    };
+    let manual = manual_prior(query);
     let implementing = query.contains("実装したい") || query.contains("実装する例");
 
     for (i, h) in extra.iter().enumerate() {
@@ -218,8 +244,11 @@ fn rank(m: &Value) -> Result<Value> {
             && !query.contains("アーキテクチャ")
         {
             -0.45
-        } else if !manual.is_empty() && url.contains(manual) {
-            1.45 + dense
+        } else if !manual.is_empty() && url.contains(manual) && !query.contains("言語仕様") {
+            let semantic = h["semantic"].as_u64().unwrap_or(65);
+            let proximity = 1.0 / (1.0 + 0.14 * semantic as f64);
+            let base = if manual == "/nomicon/" { 0.42 } else { 1.20 };
+            base + 1.40 * proximity + 0.5 * dense
         } else if implementing && url.contains("/rust-by-example/") {
             0.65
         } else if query.contains("仕様") && matches {
@@ -669,4 +698,32 @@ fn explicit_reference_beats_example_similarity() {
     let out=rank(&json!({"query":"所有権の言語仕様を知りたい","style":"lesson","primary":[],
         "extra":[{"url":"a","source":"section-lesson","semantic":1,"pair":1},{"url":"b","source":"section-reference"}]})).unwrap();
     assert_eq!(out[0]["url"], "b");
+}
+
+#[test]
+fn manual_selection_uses_positive_goal() {
+    assert_eq!(
+        manual_prior("環境に応じてコンパイル対象を変える"),
+        "/rust-by-example/"
+    );
+    assert_eq!(manual_prior("依存パッケージを更新する"), "/cargo/");
+    assert_eq!(manual_prior("クレートの文書生成"), "/rustdoc/");
+    assert_eq!(manual_prior("生ポインタを扱う"), "/nomicon/");
+    assert_eq!(
+        manual_prior(&positive("依存関係ではなくマイコンを設定したい")),
+        "/embedded-book/"
+    );
+    assert_eq!(manual_prior("配列を結合する"), "");
+}
+
+#[test]
+fn generic_usage_is_not_manual_selection() {
+    for query in [
+        "クレートで画像を変換",
+        "状態を型で表現する",
+        "ロック依存関係を調べる",
+        "説明文のコード例を翻訳する",
+    ] {
+        assert_eq!(manual_prior(query), "");
+    }
 }
