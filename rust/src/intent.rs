@@ -95,6 +95,11 @@ impl Goal {
                     "変換|convert|cast",
                     "比較|並べ|sort|compare",
                     "追加|挿入|append|insert",
+                    "集計|総和|合計|sum|aggregate",
+                    "連結|結合|join|concatenate|stack",
+                    "分割|切り分|split",
+                    "復元|リストア|restore|recover",
+                    "複製|レプリケーション|replicat",
                     "監視|通知|検知|watch|listen|event",
                 ][..],
                 &[
@@ -117,6 +122,13 @@ impl Goal {
                     "クラス|class",
                     "属性|プロパティ|property|attribute",
                     "利用者|ユーザ|user",
+                    "軸|axis|axes",
+                    "形状|次元|shape|dimension",
+                    "要素|element",
+                    "索引|インデックス|index",
+                    "トランザクション|transaction",
+                    "バックアップ|backup|dump",
+                    "統計|statistics",
                     "要求|リクエスト|request",
                 ][..],
                 &[
@@ -128,6 +140,10 @@ impl Goal {
                     "読み取り専用|read.only",
                     "複数|一括|multiple|batch",
                     "安全|safe",
+                    "欠損|欠測|missing|\\bnan\\b",
+                    "順序|順番|order",
+                    "再帰|recursive",
+                    "圧縮|compress",
                     "重複|duplicate|unique",
                 ][..],
             ]
@@ -144,16 +160,23 @@ impl Goal {
         }))
     }
     pub fn affinity(self, doc: Self) -> f64 {
-        [0.012, 0.032, 0.019]
-            .into_iter()
-            .enumerate()
-            .map(|(i, w)| {
-                let a = self.0[i];
-                let b = doc.0[i];
-                let overlap = (a & b).count_ones() as f64;
-                w * overlap / ((a.count_ones() * b.count_ones()).max(1) as f64).sqrt()
-            })
-            .sum()
+        let common = std::array::from_fn::<_, 3, _>(|i| self.0[i] & doc.0[i] != 0);
+        let joint = match common {
+            [true, true, true] => 0.021,
+            [true, true, false] | [false, true, true] => 0.010,
+            _ => 0.,
+        };
+        joint
+            + [0.012, 0.032, 0.019]
+                .into_iter()
+                .enumerate()
+                .map(|(i, w)| {
+                    let a = self.0[i];
+                    let b = doc.0[i];
+                    let overlap = (a & b).count_ones() as f64;
+                    w * overlap / ((a.count_ones() * b.count_ones()).max(1) as f64).sqrt()
+                })
+                .sum::<f64>()
     }
 }
 #[test]
@@ -164,4 +187,23 @@ fn operation_and_constraint_break_object_ties() {
             > q.affinity(Goal::parse("create connection"))
     );
     assert_eq!(Goal::parse("未知").affinity(q), 0.);
+}
+
+#[test]
+fn condition_and_operation_break_similar_page_ties() {
+    for (q, good, other) in [
+        (
+            "欠損値を除いて軸ごとに合計",
+            "sum along axis ignoring missing values",
+            "sum along axis",
+        ),
+        (
+            "圧縮したバックアップを復元",
+            "restore compressed backup",
+            "create compressed backup",
+        ),
+    ] {
+        let goal = Goal::parse(q);
+        assert!(goal.affinity(Goal::parse(good)) > goal.affinity(Goal::parse(other)));
+    }
 }
