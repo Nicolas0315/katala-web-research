@@ -96,13 +96,14 @@ class Shard:
         words = grams(request.query)
         sparse = [self.goals.scores(words), self.source.scores(words)]
         # Do not fill sparse lists with arbitrary zero-score pages.
-        parts = [proposals(s, 128) for s in scores]
+        wider = request.host in ("docs.kernel.org", "doc.rust-lang.org")
+        parts = [proposals(s, 192 if wider else 128) for s in scores]
         if lexical is not None:
             weights = lexical[self.indices]
             high = proposals(weights, 24)
             parts.append(high[weights[high] > 0])
         for s in (*sparse, *extra):
-            high = proposals(s, 48)
+            high = proposals(s, 80 if wider else 48)
             parts.append(high[s[high] > 0])
         if extra:
             from operation_keys import key

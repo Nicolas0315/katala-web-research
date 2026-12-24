@@ -22,14 +22,37 @@ def train(labels, index, model, out):
         pages = {}
         for i, u in enumerate(data["urls"].tolist()):
             pages.setdefault(u, []).append(i)
-    pairs = list(
-        dict.fromkeys((x["query"], x["gold"][0]) for x in json.loads(labels.read_text()) if x["gold"][0] in pages)
-    )
+    labels_by_pair = {
+        (r["query"], r["gold"][0]): r for r in json.loads(labels.read_text()) if r["gold"] and r["gold"][0] in pages
+    }
+    pairs = list(labels_by_pair)
+    if not pairs:
+        raise ValueError("No indexed training pairs")
     encoder = Encoder(model)
     encoder.prepare_queries()
     queries = [q for q, _ in pairs]
     x = np.vstack([encoder.queries(queries[i : i + 4]) for i in range(0, len(queries), 4)])
-    y = np.stack([v[np.argmax(v @ q)] for q, (_, u) in zip(x, pairs, strict=True) for v in [vectors[pages[u]]]])
+    targets = []
+    used = 0
+    for q, pair in zip(x, pairs, strict=True):
+        r = labels_by_pair[pair]
+        scores = vectors @ q
+        positives = [i for u in r["gold"] for i in pages.get(u, ())]
+        pos = max(positives, key=scores.__getitem__)
+        scores[positives] = -np.inf
+        neg = int(scores.argmax())
+        if not np.isfinite(scores[neg]):
+            raise ValueError("No distinct negative page")
+        wrong = r.get("wrong")
+        if wrong in pages and wrong not in r["gold"]:
+            neg = max(pages[wrong], key=scores.__getitem__)
+            used += 1
+        direction = vectors[pos] - vectors[neg]
+        # Hinge on the cosine margin, with a bounded step for near-duplicate passages.
+        step = np.clip((0.12 - q @ direction) / (direction @ direction + 1e-6), 0, 0.8)
+        targets.append(q + step * direction)
+    print("observed wrong leaders", used)
+    y = np.stack(targets)
     w = fit(x, y)
     if w.shape != (1024, 1024) or not np.isfinite(w).all():
         raise ValueError("Unexpected projection")

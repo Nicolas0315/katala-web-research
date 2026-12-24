@@ -144,6 +144,19 @@ class Pipeline:
                         data["families"].tolist(),
                         data["ids"].tolist(),
                     )
+        if self.sections:
+            _, urls, families, _ = self.sections
+            self.section_buckets = [
+                next(
+                    (k for k in ("nomicon", "book", "rustc", "embedded-book", "rustdoc") if f"/{k}/" in u),
+                    "manual" if f == "lesson" and "/rust-by-example/" not in u else f,
+                )
+                for u, f in zip(urls, families, strict=True)
+            ]
+            # Sort only the best passage of each URL. A repeated maximum
+            # keeps the first row, just like stable full sorting.
+            self.page_index = np.unique(urls, return_inverse=True)[1].reshape(-1)
+            self.page_count = len(set(urls))
         self.config = json.loads((root / "ranking.json").read_text())
         spec = self.config
         if spec["index"] != checksum(root / "index.json") or cross.name != spec["cross"]:
@@ -296,21 +309,40 @@ class Pipeline:
                     counts = {}
                     shortlist = []
                     # Reserve slots for manuals even when examples dominate.
-                    limits = {"lesson": 16, "reference": 16, "library": 10, "manual": 10, "nomicon": 8, "book": 4}
-                    for j in np.argsort(-scores, kind="stable"):
+                    limits = {
+                        "lesson": 11,
+                        "reference": 12,
+                        "library": 9,
+                        "manual": 4,
+                        "nomicon": 8,
+                        "book": 4,
+                        "rustc": 6,
+                        "embedded-book": 5,
+                        "rustdoc": 5,
+                    }
+                    maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
+                    np.maximum.at(maxima, self.page_index, scores)
+                    winners = np.flatnonzero(scores == maxima[self.page_index])
+                    for j in winners[np.argsort(-scores[winners], kind="stable")]:
                         family = families[j]
-                        bucket = "manual" if family == "lesson" and "/rust-by-example/" not in urls[j] else family
-                        if "/nomicon/" in urls[j]:
-                            bucket = "nomicon"
-                        if "/book/" in urls[j]:
-                            bucket = "book"
+                        bucket = self.section_buckets[j]
                         if counts.get(bucket, 0) >= limits[bucket] or urls[j] in semantic:
                             continue
                         counts[bucket] = counts.get(bucket, 0) + 1
                         semantic[urls[j]] = [float(scores[j]), family, ids[j]]
                         if (
                             counts[bucket]
-                            <= {"lesson": 2, "manual": 1, "book": 0, "nomicon": 1, "reference": 3, "library": 1}[bucket]
+                            <= {
+                                "lesson": 2,
+                                "manual": 1,
+                                "book": 0,
+                                "rustc": 1,
+                                "embedded-book": 1,
+                                "rustdoc": 1,
+                                "nomicon": 1,
+                                "reference": 3,
+                                "library": 1,
+                            }[bucket]
                         ):
                             shortlist.append(j)
                         if len(semantic) == 64:

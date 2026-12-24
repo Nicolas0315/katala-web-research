@@ -75,7 +75,8 @@ class Projection:
             raise ValueError("Invalid query embedding")
         if self.mode == "mlx":
             t = self.mx.array(x)
-            y = np.asarray(t + 0.35 * (t @ self.weights))
+            # Explicit fp32 reduction avoids reduced-precision GPU matmul.
+            y = np.asarray(t + 0.35 * self.mx.sum(t[:, :, None] * self.weights[None, :, :], axis=1))
         else:
             p = self.process
             rows = []
@@ -86,4 +87,6 @@ class Projection:
             y = np.stack(rows)
         if y.shape != x.shape or not np.isfinite(y).all():
             raise ValueError("Invalid projection result")
+        if self.mode == "rust":
+            return y
         return y / np.maximum(np.linalg.norm(y, axis=1, keepdims=True), 1e-8)

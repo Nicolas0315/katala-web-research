@@ -252,10 +252,20 @@ class Router:
                 )
             ):
                 bonus[HOSTS.index("doc.rust-lang.org")] = 7
+            from katala_web_research.parallel_terms import positive
+
+            concurrent = re.search(
+                r"(?=.*(?:読み手|読み取り側|並行更新|排他制御))(?=.*(?:リスト|ポインタ|同期|解放|更新))",
+                positive(query),
+            )
+            if concurrent:
+                bonus[HOSTS.index("docs.kernel.org")] += 5
             target = action(query)
             if target:
                 bonus[HOSTS.index(target[0])] += 6
             routes = self.scopes.choose(self, query, embedding, peaks, bonus, [goals[ids] for ids in self.by_family])
+            if concurrent and all(h != "docs.kernel.org" for h, _ in routes):
+                return routes[:1] + [("docs.kernel.org", 2.0 if routes else 0.0)]
             if not routes and (target or section):
                 return [(target[0] if target else "doc.rust-lang.org", 0.0)]
             if target and routes and all(h != target[0] for h, _ in routes):
