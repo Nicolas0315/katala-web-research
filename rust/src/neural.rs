@@ -12,7 +12,7 @@ fn read(dir: &Path, base: bool) -> Result<(Tokenizer, Config, VarBuilder<'static
     let mut config: Value = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
     if !base {
         tok.with_truncation(Some(tokenizers::TruncationParams {
-            max_length: 36,
+            max_length: 32,
             ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
@@ -74,6 +74,7 @@ pub struct Models {
     pair: Tokenizer,
     rank: Classifier,
     vecs: Vec<f32>,
+    secondary: Option<Box<Models>>,
 }
 impl Models {
     fn vectors(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -101,11 +102,17 @@ impl Models {
         Ok(y)
     }
     pub fn load(dir: &Path, cache: &Path, docs: &[String]) -> Result<Self> {
-        let use_e5 = match std::env::var("KWR_ENCODER").as_deref() {
-            Ok("e5-small") => true,
-            Ok("ruri") | Err(std::env::VarError::NotPresent) => false,
-            _ => return Err("unknown KWR_ENCODER".into()),
-        };
+        let choice = std::env::var("KWR_ENCODER").unwrap_or_else(|_| "ruri".into());
+        if !matches!(choice.as_str(), "ruri" | "e5-small" | "hybrid") {
+            return Err("unknown KWR_ENCODER".into());
+        }
+        let mut model = Self::single(dir, cache, docs, choice == "e5-small")?;
+        if choice == "hybrid" {
+            model.secondary = Some(Box::new(Self::single(dir, cache, docs, true)?));
+        }
+        Ok(model)
+    }
+    fn single(dir: &Path, cache: &Path, docs: &[String], use_e5: bool) -> Result<Self> {
         let base = dir.join(if use_e5 { "e5-small" } else { "ruri-v3-30m" });
         let (tok, hidden, encoder) = if use_e5 {
             use candle_transformers::models::bert;
@@ -135,6 +142,7 @@ impl Models {
             encoder,
             pair,
             rank,
+            secondary: None,
             vecs: Vec::with_capacity(docs.len() * hidden),
         };
         fs::create_dir_all(cache)?;
@@ -176,35 +184,65 @@ impl Models {
         }
         Ok(s)
     }
-    pub fn score(&self, q: &str, score: &mut [f64]) -> Result<Vec<f64>> {
+    pub fn score(&self, q: &str, score: &mut [f64]) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (dense, aux) = if let Some(other) = &self.secondary {
+            std::thread::scope(|scope| -> Result<_> {
+                let second = scope.spawn(|| other.similarities(q).map_err(|e| e.to_string()));
+                let first = self.similarities(q)?;
+                let aux = second.join().map_err(|_| "secondary encoder failed")??;
+                Ok((first, aux))
+            })?
+        } else {
+            (self.similarities(q)?, Vec::new())
+        };
+        let peak = score.iter().copied().fold(1., f64::max);
+        for (i, (s, d)) in score.iter_mut().zip(&dense).enumerate() {
+            *s = 0.045 * *s / peak + d + aux.get(i).map_or(0., |v| 0.30 * (v - 0.8));
+        }
+        Ok((dense, aux))
+    }
+    fn similarities(&self, q: &str) -> Result<Vec<f64>> {
         let v = self
             .vectors(&[match self.encoder {
                 Encoder::E5(_) => format!("query: {q}"),
                 _ => format!("検索クエリ: {q}"),
             }])?
             .remove(0);
-        let peak = score.iter().copied().fold(1., f64::max);
+
         let dense: Vec<_> = self
             .vecs
             .chunks_exact(v.len())
             .map(|row| f64::from(dot(row, &v)))
             .collect();
-        for (s, d) in score.iter_mut().zip(&dense) {
-            *s = 0.045 * *s / peak + d;
-        }
+
         Ok(dense)
     }
-    pub fn refine(&self, q: &str, docs: &[String], hits: &mut [(usize, f64)]) -> Result<()> {
+    pub fn refine(
+        &self,
+        q: &str,
+        docs: &[String],
+        sources: &[(String, String, String)],
+        hits: &mut [(usize, f64)],
+    ) -> Result<()> {
         if hits.is_empty() {
             return Ok(());
         }
-        let entries = hits
+        let mut entries = hits
             .iter()
             .map(|(i, _)| (q, Some(docs[*i].as_str())))
             .collect::<Vec<_>>();
-        let (x, m) = batch(&self.pair, &entries, 36)?;
+        // Keep a separate evidence view so generated intents cannot fill the entire pair.
+        let n = hits.len();
+        for (id, _) in hits.iter().take(3) {
+            entries.push((q, Some(sources[*id].2.as_str())));
+        }
+        let (x, m) = batch(&self.pair, &entries, 32)?;
         let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
-        for ((_, s), v) in hits.iter_mut().zip(logits) {
+        for (i, (_, s)) in hits.iter_mut().enumerate() {
+            let v = match logits.get(n + i) {
+                Some(raw) => 0.75 * logits[i] + 0.25 * raw,
+                None => logits[i],
+            };
             *s += 0.009 * f64::from(v)
         }
         Ok(())

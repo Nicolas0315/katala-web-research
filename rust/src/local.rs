@@ -577,6 +577,7 @@ fn evidence_excludes_rejected_concepts() {
 
 mod body;
 mod crawl_sync;
+mod enrich;
 mod intent;
 mod learn;
 mod metrics;
@@ -584,6 +585,7 @@ mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
 mod projection;
+mod shared;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
@@ -633,6 +635,9 @@ fn main() -> Result<()> {
     if mode == "check-split" {
         return learn::check_split(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "enrich" {
+        return enrich::run(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "fit-body" {
         return body::train(args.map(std::path::PathBuf::from).collect());
     }
@@ -654,7 +659,7 @@ fn main() -> Result<()> {
         }
         return crawl_sync::sync(a[0].as_ref(), &a[1], a[2].as_ref(), a[3].parse()?);
     }
-    if mode == "native" {
+    if mode == "native" || mode == "native-shared" {
         let path = std::path::PathBuf::from(args.next().ok_or("missing input")?);
         #[cfg(feature = "neural")]
         let model = args.next();
@@ -677,6 +682,9 @@ fn main() -> Result<()> {
         let stamp = || std::fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.len())));
         let mut last = stamp()?;
         let mut index = load()?;
+        if mode == "native-shared" {
+            return shared::serve(&index, lines, move || stamp().is_ok_and(|s| s == last));
+        }
         for line in lines {
             let m = serde_json::from_str::<Value>(&line?).unwrap_or_else(|_| json!({"id":null}));
             if m.get("id").is_some() {

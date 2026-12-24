@@ -31,7 +31,7 @@ The driver measures four persistent stdio workers with a barrier before each gro
 
 ## Learning from earlier mistakes
 
-The optional path ranker learns Japanese character n-gram associations with English terms in URL paths. For each historical query whose first result was wrong, it strengthens terms unique to the gold path and subtracts terms unique to that first result. Repeated rounds count once. It adjusts positive retrieval scores before the 64-document cutoff. It cannot translate arbitrary text. The cross-encoder now uses up to 36 tokens per pair to bound the cost of the larger shortlist.
+The optional path ranker learns Japanese character n-gram associations with English terms in URL paths. For each historical query whose first result was wrong, it strengthens terms unique to the gold path and subtracts terms unique to that first result. Repeated rounds count once. It adjusts positive retrieval scores before the 64-document cutoff. It cannot translate arbitrary text. The cross-encoder now uses up to 32 tokens per pair to bound the cost of the larger shortlist.
 
 Use trusted local files in a private directory. The ranker can retain fragments of queries. The training array contains query and url strings. Each additional pair consists of labels and their recorded trace. Use held-out labels only in the isolation check and the final evaluation.
 
@@ -50,7 +50,7 @@ To add independently prepared translations without replacing source titles, use 
 
 Set KWR_ENCODER=e5-small to load a local multilingual E5-small BertModel in the e5-small subdirectory. It uses query and passage prefixes, masked mean pooling and a separate cache key. KWR_ENCODER=ruri keeps the default. Run each encoder against the same documents, without reusing the final evaluation labels for tuning. The trace driver forwards both KWR_ENCODER and KWR_BODY_MODEL.
 
-In neural mode the first 52 combined candidates are protected. Each of the dense, lexical and intent channels may contribute up to four additional unique hits from its first 16. Remaining slots are filled from the combined order up to 64. The intent channel uses positive operation and domain signals with lexical support. The ranker runs after candidate selection.
+In neural mode the first 52 combined candidates are protected (48 with hybrid, which adds a second dense channel). Each of the dense, lexical and intent channels may contribute up to four additional unique hits from its first 16. Remaining slots are filled from the combined order up to 64. The intent channel uses positive operation and domain signals with lexical support. The ranker runs after candidate selection.
 
 To train the optional pairwise model on historical mistakes, use a flat JSONL corpus with url, title and content or summary, then supply one or more pairs of historical label and trace files. Use files generated with the same corpus and keep outputs private.
 
@@ -61,3 +61,13 @@ kwr-local native index.jsonl models cache
 ```
 
 The model learns five weights from title overlap, excerpt overlap, longer character sequences, leading text and operation agreement. Training uses the first 360 characters of each document and the first trace round. Other accepted URLs are excluded from negatives. The first accepted URL supplies the positive passage. Restart to change weights. The extra term sets cost memory. The score-trace output also includes counts by label topic. Labels without a topic are grouped under the empty string.
+
+## Shared snapshot and hybrid retrieval
+
+Run `kwr-local enrich new.jsonl rows.jsonl hints.tsv` to append Japanese hints to intents. Each TSV record contains a zero-based source line number and at least two nonempty fields (heading or summary and operation). Keep the input order fixed. Duplicate and unmatched records fail. The output must be new.
+
+With the neural build and both model directories installed, run
+`KWR_ENCODER=hybrid RAYON_NUM_THREADS=8 kwr-local native-shared new.jsonl models cache`.
+Hybrid adds E5 retrieval to Ruri. The cross-encoder also compares leading passages for a small subset. Extra computation can increase latency.
+
+One stdio client can multiplex four requests with distinct JSON-RPC IDs. Match responses by ID because completion order varies. Four workers share one read-only index and a queue of eight pending requests. Restart after changes to the snapshot or models. Size or modification time changes cause search errors until restart. Same-size changes preserving timestamps may go undetected. Use immutable files. Set KWR_SHARED=1 with native_trace to exercise this configuration. Unset it for four independent processes.
