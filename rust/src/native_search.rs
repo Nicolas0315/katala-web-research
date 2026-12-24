@@ -4,6 +4,8 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    intent: Option<intent::Model>,
+    hosts: Vec<String>,
     views: Vec<String>,
     #[cfg(feature = "neural")]
     models: Option<neural::Models>,
@@ -11,7 +13,7 @@ pub struct Index {
     postings: HashMap<String, Vec<(usize, f64)>>,
     seen: HashSet<String>,
 }
-fn tokens(s: &str) -> Vec<String> {
+pub fn tokens(s: &str) -> Vec<String> {
     static TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new("[a-z0-9_]+|[一-龥々ァ-ヶーぁ-ん]+").unwrap());
     let mut out = Vec::new();
@@ -67,6 +69,8 @@ impl Index {
         if !self.seen.insert(url.to_owned()) {
             return Ok(());
         }
+        self.hosts
+            .push(parsed.host_str().unwrap_or_default().into());
         let id = self.docs.len();
         let mut weights: HashMap<String, f64> = HashMap::new();
         let mut field = |s: &str, weight: f64| {
@@ -140,6 +144,9 @@ impl Index {
         if idx.docs.is_empty() {
             return Err("empty document index".into());
         }
+        if let Some(path) = std::env::var_os("KWR_INTENT_MODEL") {
+            idx.intent = Some(serde_json::from_reader(File::open(path)?)?);
+        }
         Ok(idx)
     }
     #[cfg(feature = "neural")]
@@ -154,15 +161,16 @@ impl Index {
         }
         if positive(raw).trim().is_empty() {
             return Ok(
-                json!({"queries":[raw],"results":[],"external_attempted":false,"warnings":[],"candidates":[],"evidence":"missing"}),
+                json!({"queries":[raw],"results":[],"external_attempted":false,"warnings":[],"candidates":[],"evidence":"missing","evidence_policy":{"allow_claim":false,"next":"abstain"}}),
             );
         }
         let mut score = vec![0.; self.docs.len()];
-        let mut keys = tokens(&positive(raw));
+        let goal = positive(raw);
+        let mut keys = tokens(&goal);
         keys.sort();
         keys.dedup();
-        for key in keys {
-            if let Some(list) = self.postings.get(&key) {
+        for key in &keys {
+            if let Some(list) = self.postings.get(key) {
                 let idf = ((self.docs.len() as f64 + 1.) / (list.len() as f64 + 0.5)).ln();
                 for &(i, w) in list {
                     score[i] += w * idf;
@@ -171,7 +179,14 @@ impl Index {
         }
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
-            model.score(raw, &mut score)?;
+            model.score(&goal, &mut score)?;
+        }
+        if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
+            for (s, h) in score.iter_mut().zip(&self.hosts) {
+                if *s > 0. && h == domain {
+                    *s += 0.14 * margin
+                }
+            }
         }
         let mut hits: Vec<_> = score
             .into_iter()
@@ -187,8 +202,15 @@ impl Index {
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
-            hits.truncate(6);
-            model.refine(raw, &self.views, &mut hits)?;
+            let gap = hits.first().zip(hits.get(1)).map_or(1., |(a, b)| a.1 - b.1);
+            hits.truncate(if gap > 0.08 {
+                5
+            } else if gap < 0.015 {
+                8
+            } else {
+                6
+            });
+            model.refine(&goal, &self.views, &mut hits)?;
             hits.sort_by(order);
         }
         hits.truncate(5);
@@ -205,6 +227,11 @@ impl Index {
         } else {
             "candidates_only"
         });
+        let supported = hits.first().is_some_and(|&(i, _)| {
+            let excerpt = tokens(&self.docs[i].2);
+            keys.iter().filter(|k| excerpt.contains(k)).take(2).count() >= 2
+        });
+        response["evidence_policy"] = json!({"allow_claim":false,"next":if hits.is_empty(){"abstain"}else if supported{"verify_source"}else{"seek_more_evidence"}});
         if std::env::var_os("KWR_AUDIT").is_some() {
             response["candidates"] = json!(candidates);
         }
@@ -232,4 +259,21 @@ fn crawl_records() {
         "例"
     );
     assert!(index.search(&json!(" ")).unwrap().is_null());
+}
+
+#[test]
+fn evidence_is_not_automatic_verification() -> Result<()> {
+    let mut idx = Index::default();
+    idx.add(json!({"url":"https://example.org","title":"圧縮","content":"画像を保存"}))?;
+    for (query, next) in [
+        ("画像を保存", "verify_source"),
+        ("圧縮", "seek_more_evidence"),
+        ("削除しない", "abstain"),
+        ("無関係", "abstain"),
+    ] {
+        let res = idx.search(&json!(query))?;
+        assert_eq!(res["evidence_policy"]["next"], next);
+        assert_eq!(res["evidence_policy"]["allow_claim"], false);
+    }
+    Ok(())
 }
