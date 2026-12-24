@@ -153,7 +153,7 @@ impl Models {
         let (x, m) = batch(&self.pair, &entries, 64)?;
         let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
         for ((_, s), v) in hits.iter_mut().zip(logits) {
-            *s += 0.02 * f64::from(v)
+            *s += 0.012 * f64::from(v)
         }
         Ok(())
     }

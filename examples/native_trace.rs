@@ -1,0 +1,114 @@
+//! Record four synchronized streams against an explicitly selected local MCP executable.
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::Barrier,
+    time::Instant,
+};
+type Result<T> = std::io::Result<T>;
+fn bad() -> std::io::Error {
+    std::io::Error::other("invalid native search trace")
+}
+struct Client(Child, BufReader<ChildStdout>);
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+impl Client {
+    fn call(&mut self, q: &Value) -> Result<Value> {
+        let input = self.0.stdin.as_mut().ok_or_else(bad)?;
+        let mut line = String::new();
+        let start = Instant::now();
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"katala_search","arguments":{"query":q["query"].as_str().ok_or_else(bad)?}}})
+        )?;
+        input.flush()?;
+        self.1.read_line(&mut line)?;
+        let msg: Value = serde_json::from_str(&line)?;
+        let r: Value = serde_json::from_str(
+            msg["result"]["content"][0]["text"]
+                .as_str()
+                .ok_or_else(bad)?,
+        )?;
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        if r["external_attempted"] != false || r["warnings"] != json!([]) {
+            return Err(bad());
+        }
+        let urls = r["results"]
+            .as_array()
+            .ok_or_else(bad)?
+            .iter()
+            .map(|x| x["url"].clone())
+            .collect::<Vec<_>>();
+        Ok(
+            json!({"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
+        )
+    }
+}
+fn main() -> Result<()> {
+    let a = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if a.len() != 8 {
+        return Err(std::io::Error::other(
+            "BIN INDEX MODELS CACHE INTENT WARMUP LABELS ROUNDS",
+        ));
+    }
+    let warm: Vec<Value> = serde_json::from_reader(File::open(&a[5])?)?;
+    let labels: Vec<Value> = serde_json::from_reader(File::open(&a[6])?)?;
+    let rounds = a[7]
+        .to_str()
+        .and_then(|x| x.parse::<usize>().ok())
+        .filter(|n| (1..=100).contains(n))
+        .ok_or_else(bad)?;
+    let total = labels.len() * rounds;
+    if total == 0 || !total.is_multiple_of(4) {
+        return Err(bad());
+    }
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        let mut child = Command::new(&a[0])
+            .arg("native")
+            .args(&a[1..4])
+            .env_clear()
+            .env("KWR_INTENT_MODEL", &a[4])
+            .env("KWR_AUDIT", "1")
+            .env("RAYON_NUM_THREADS", "2")
+            .env("PATH", "/nonexistent")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let reader = BufReader::new(child.stdout.take().ok_or_else(bad)?);
+        clients.push(Client(child, reader));
+    }
+    for c in &mut clients {
+        c.call(warm.first().ok_or_else(bad)?)?;
+    }
+    let mut rows = Vec::new();
+    for start in (0..total).step_by(4) {
+        let barrier = &Barrier::new(4);
+        std::thread::scope(|scope| -> Result<()> {
+            let batch = clients
+                .iter_mut()
+                .enumerate()
+                .map(|(i, c)| {
+                    let q = &labels[(start + i) % labels.len()];
+                    scope.spawn(move || {
+                        barrier.wait();
+                        c.call(q)
+                    })
+                })
+                .collect::<Vec<_>>();
+            for task in batch {
+                rows.push(task.join().map_err(|_| bad())??);
+            }
+            Ok(())
+        })?;
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}

@@ -577,6 +577,7 @@ fn evidence_excludes_rejected_concepts() {
 
 mod crawl_sync;
 mod intent;
+mod metrics;
 mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
@@ -617,6 +618,12 @@ fn main() -> Result<()> {
             println!("{}", output.unwrap_or(Value::Null));
         }
         return Ok(());
+    }
+    if mode == "score-trace" {
+        return metrics::run(
+            args.next().ok_or("labels")?.as_ref(),
+            args.next().ok_or("trace")?.as_ref(),
+        );
     }
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
