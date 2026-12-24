@@ -88,5 +88,8 @@ class Projection:
         if y.shape != x.shape or not np.isfinite(y).all():
             raise ValueError("Invalid projection result")
         if self.mode == "rust":
+            norms = np.linalg.norm(y, axis=1)
+            if not np.all(np.isclose(norms, 1, atol=1e-5) | np.all(x == 0, axis=1)):
+                raise ValueError("Expected normalized worker output")
             return y
         return y / np.maximum(np.linalg.norm(y, axis=1, keepdims=True), 1e-8)
