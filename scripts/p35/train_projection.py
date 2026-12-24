@@ -23,7 +23,9 @@ def train(labels, index, model, out):
         for i, u in enumerate(data["urls"].tolist()):
             pages.setdefault(u, []).append(i)
     labels_by_pair = {
-        (r["query"], r["gold"][0]): r for r in json.loads(labels.read_text()) if r["gold"] and r["gold"][0] in pages
+        (r["query"], first): r
+        for r in json.loads(labels.read_text())
+        if (first := next((u for u in r["gold"] if u in pages), None)) is not None
     }
     pairs = list(labels_by_pair)
     if not pairs:
@@ -44,7 +46,7 @@ def train(labels, index, model, out):
         if not np.isfinite(scores[neg]):
             raise ValueError("No distinct negative page")
         wrong = r.get("wrong")
-        if wrong in pages and wrong not in r["gold"]:
+        if isinstance(wrong, str) and wrong in pages and wrong not in r["gold"]:
             neg = max(pages[wrong], key=scores.__getitem__)
             used += 1
         direction = vectors[pos] - vectors[neg]

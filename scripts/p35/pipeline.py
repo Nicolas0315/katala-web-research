@@ -264,6 +264,7 @@ class Pipeline:
 
         if not self.passage_tokens or not choices:
             return {}
+        choices = choices[:8]  # Best-first across all manual quotas.
         docs = [self.passage_tokens[j] for j in choices]
         batch = self.screen.batch([query], [docs], 96, capacity=8)
         scores = np.asarray(self.screen.inference(mx.array(batch)))[: len(docs)]
