@@ -96,7 +96,7 @@ impl Context {
                 }
             }
         }
-        let requested = family(q);
+        let requested = family(&q.to_lowercase());
         for (v, &doc) in out.iter_mut().zip(&self.families) {
             v[0] /= total.max(1.);
             v[1] = v[1].min(8.) / 8.;
@@ -218,4 +218,13 @@ fn distinguish_receiver_and_hint() {
     c.add(&json!({}), "numpy.ma.MaskedArray.size", "size");
     let x = c.features("レコードから要素を取り出す");
     assert!(x[0][0] > x[1][0] && x[0][3] > x[1][3] && x[1][4] > x[0][4]);
+}
+#[test]
+fn mixed_case_query_matches_lowercase_title() {
+    let mut c = Context::default();
+    c.add(&json!({}), "numpy.ma.MaskedArray.size", "size");
+    c.add(&json!({}), "numpy.record.size", "size");
+    let f = c.features("MaskedArrayのサイズを取得したい");
+    assert_eq!(f, c.features("maskedarrayのサイズを取得したい"));
+    assert!(f[0][3] > f[1][3] && f[1][4] > 0.);
 }
