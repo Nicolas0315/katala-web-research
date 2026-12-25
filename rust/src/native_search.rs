@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    retention: bool,
     operations: bool,
     sqlite_terms: bool,
     domains: HashMap<String, body::Model>,
@@ -203,6 +204,7 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            retention: std::env::var("KWR_RETENTION").as_deref() == Ok("1"),
             operations: std::env::var("KWR_OPERATIONS").as_deref() == Ok("1"),
             sqlite_terms: std::env::var("KWR_SQLITE_TERMS").as_deref() == Ok("1"),
             domain_recovery: std::env::var("KWR_DOMAIN_RECOVERY").as_deref() == Ok("1"),
@@ -294,7 +296,9 @@ impl Index {
         if self.sqlite_terms {
             lexical_keys.extend(sqlite_expansions(&goal));
         }
+        let vote = self.intent.as_ref().and_then(|m| m.predict(&keys));
         let groups = if self.operations
+            && (!self.retention || math_route(&goal, vote))
             && [
                 "配列",
                 "行列",
@@ -348,7 +352,7 @@ impl Index {
         } else {
             None
         };
-        if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
+        if let Some((domain, margin)) = vote {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
                 if *s > 0. && h.trim_start_matches("www.") == domain.trim_start_matches("www.") {
                     *s += 0.04 * margin
@@ -403,17 +407,60 @@ impl Index {
         }
         hits.sort_by(order);
         #[cfg(feature = "neural")]
+        let mut anchors = Vec::new();
+        #[cfg(feature = "neural")]
         if let Some(((lexical, (dense, aux), _), bias)) = signals.zip(intent_channel) {
             let intent_scores: Vec<f64> = bias
                 .iter()
                 .zip(&lexical)
                 .map(|(b, l)| if *b > 0. { b + 0.0001 * l } else { 0. })
                 .collect();
+            if self.retention {
+                for ch in [&dense, &lexical] {
+                    if let Some(i) = (0..score.len())
+                        .filter(|&i| score[i] > 0. && ch[i] > 0.)
+                        .max_by(|&a, &b| ch[a].total_cmp(&ch[b]).then(b.cmp(&a)))
+                    {
+                        anchors.push(i);
+                    }
+                }
+            }
             hits = if aux.is_empty() {
                 fuse(&hits, &score, [&dense, &lexical, &intent_scores])
             } else {
                 fuse(&hits, &score, [&aux, &dense, &lexical, &intent_scores])
             };
+        }
+        #[cfg(feature = "neural")]
+        if self.retention {
+            let mut preferred = anchors.clone();
+            if let Some((host, margin)) = vote
+                && margin >= 0.18
+            {
+                let mut pool = score
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(i, s)| {
+                        *s > 0.
+                            && self.hosts[*i].trim_start_matches("www.")
+                                == host.trim_start_matches("www.")
+                    })
+                    .collect::<Vec<_>>();
+                if pool.len() > 6 {
+                    pool.select_nth_unstable_by(6, order);
+                    pool.truncate(6);
+                }
+                pool.sort_by(order);
+                preferred.extend(pool.into_iter().map(|x| x.0));
+            }
+            for &i in &preferred {
+                if !hits.iter().any(|x| x.0 == i) {
+                    hits.push((i, score[i]));
+                }
+            }
+            retain_evidence(&mut hits, 64, &preferred);
+            hits.sort_by(order);
         }
         // Let learned passage evidence rescue a few pages just outside the cutoff.
         if let Some((model, docs)) = &self.body
@@ -471,10 +518,15 @@ impl Index {
                 *s += 0.0003 * support[*id].min(90.);
             }
             hits.sort_by(order);
-            hits.truncate(rerank_budget(
+            let budget = rerank_budget(
                 &hits,
                 std::env::var("KWR_WIDE_RERANK").as_deref() == Ok("1"),
-            ));
+            );
+            if self.retention {
+                retain_evidence(&mut hits, budget.max(11), &anchors);
+            } else {
+                hits.truncate(budget);
+            }
         }
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
@@ -923,4 +975,63 @@ fn operation_aliases_are_grouped() {
     );
     assert!(operation_groups("指定された軸").is_empty());
     assert_eq!(operation_groups("標準偏差を求める"), ["std"]);
+}
+
+fn math_route(q: &str, vote: Option<(&str, f64)>) -> bool {
+    if let Some((host, margin)) = vote
+        && margin >= 0.18
+    {
+        return host.trim_start_matches("www.") == "numpy.org";
+    }
+    [
+        "数値配列",
+        "行列",
+        "多項式",
+        "複素数",
+        "標準偏差",
+        "中央値",
+        "マスク配列",
+        "乱数",
+    ]
+    .iter()
+    .any(|w| q.contains(w))
+}
+
+// Keep leading consensus results and reserve a bounded tail for independent evidence.
+#[cfg(any(feature = "neural", test))]
+fn retain_evidence(hits: &mut Vec<(usize, f64)>, limit: usize, preferred: &[usize]) {
+    if hits.len() <= limit {
+        return;
+    }
+    let floor = limit.saturating_sub(preferred.len());
+    let mut kept = hits[..floor].to_vec();
+    for &id in preferred {
+        if kept.len() == limit {
+            break;
+        }
+        if let Some(&x) = hits[floor..].iter().find(|x| x.0 == id)
+            && !kept.iter().any(|y| y.0 == id)
+        {
+            kept.push(x);
+        }
+    }
+    for &x in &hits[floor..] {
+        if kept.len() == limit {
+            break;
+        }
+        if !kept.iter().any(|y| y.0 == x.0) {
+            kept.push(x);
+        }
+    }
+    kept.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    *hits = kept;
+}
+#[test]
+fn ambiguous_math_and_bounded_rescue() {
+    assert!(!math_route("ベクトルを並べ替える", None));
+    assert!(!math_route("行列の積", Some(("doc.rust-lang.org", 0.4))));
+    assert!(math_route("複素数の積", None));
+    let mut h = vec![(1, 1.), (2, 0.9), (3, 0.8), (4, 0.7)];
+    retain_evidence(&mut h, 3, &[1, 4]);
+    assert_eq!(h, [(1, 1.), (2, 0.9), (4, 0.7)]);
 }

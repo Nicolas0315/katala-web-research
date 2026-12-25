@@ -381,9 +381,19 @@ fn timing_repeats_must_agree() {
 
 // Build a balanced evaluation set from pre-screened, ordered operation prompts.
 pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
-    let [input, corpus] = paths.as_slice() else {
-        return Err("make-labels CANDIDATES CORPUS".into());
+    let [input, corpus, previous @ ..] = paths.as_slice() else {
+        return Err("make-labels CANDIDATES CORPUS [PRIOR_LABELS...]".into());
     };
+    let mut excluded = BTreeSet::new();
+    let mut pages = BTreeSet::new();
+    for path in previous {
+        for label in read::<Vec<Label>>(path)? {
+            excluded.insert(label.query.trim().to_owned());
+            for u in label.gold {
+                pages.insert(identity(&u)?);
+            }
+        }
+    }
     let rows: Vec<Value> = read(input)?;
     let mut urls = BTreeSet::new();
     for line in BufReader::new(File::open(corpus)?).lines() {
@@ -391,6 +401,16 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
         let Some(doc) = native_search::snapshot_doc(&doc) else {
             continue;
         };
+        if !previous.is_empty()
+            && let Some(hints) = doc["intents"].as_array()
+        {
+            excluded.extend(
+                hints
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|x| x.trim().to_owned()),
+            );
+        }
         if let Some(u) = doc["url"].as_str() {
             urls.insert(u.to_owned());
         }
@@ -415,6 +435,14 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
         let id = s("id")?;
         let q = s("query")?.trim();
         let u = s("url")?;
+        if !previous.is_empty()
+            && (!operation_prompt(q)
+                || !q.contains("たい")
+                || excluded.contains(q)
+                || pages.contains(&identity(u)?))
+        {
+            continue;
+        }
         if !urls.contains(u)
             || !ids.insert(id.to_owned())
             || !questions.insert(q.to_owned())
