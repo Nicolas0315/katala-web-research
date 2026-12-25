@@ -612,7 +612,8 @@ impl Index {
             retain_evidence(&mut hits, 64, &preferred);
         }
         self.tech.apply(&goal, &mut hits);
-        let bonuses = self.specialist.bonuses(&goal, &hits);
+        let enhanced = std::env::var("KWR_RANK26").as_deref() == Ok("1");
+        let bonuses = self.specialist.bonuses(enhanced, &goal, &hits);
         let adjust = |hits: &mut [(usize, f64)], scale: f64| {
             if !bonuses.is_empty() {
                 for (id, s) in hits {
@@ -687,6 +688,15 @@ impl Index {
                     anchors.push(*id);
                 }
             }
+            if enhanced {
+                let mut strong: Vec<_> = bonuses.iter().filter(|(_, b)| *b >= 0.065).collect();
+                strong.sort_by(|a, b| b.1.total_cmp(&a.1));
+                for &(id, _) in strong.into_iter().take(2) {
+                    if !anchors.contains(&id) {
+                        anchors.push(id);
+                    }
+                }
+            }
             let compact = std::env::var("KWR_COMPACT").as_deref() == Ok("1")
                 && !hits
                     .iter()
@@ -703,9 +713,13 @@ impl Index {
                         if self.rescue {
                             if fusion {
                                 if compact {
-                                    budget.clamp(10, 14)
+                                    budget.clamp(10, if enhanced { 12 } else { 14 })
                                 } else {
-                                    budget.clamp(16, 18)
+                                    if enhanced {
+                                        budget.clamp(14, 16)
+                                    } else {
+                                        budget.clamp(16, 18)
+                                    }
                                 }
                             } else {
                                 budget.clamp(12, 16)

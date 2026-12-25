@@ -706,8 +706,15 @@ fn main() -> Result<()> {
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
     }
-    if mode == "train-specialists" {
-        return technical::train(args.map(std::path::PathBuf::from).collect());
+    if mode == "train-specialists" || mode == "train-specialists-scaled" {
+        return technical::train(
+            if mode == "train-specialists-scaled" {
+                0.4
+            } else {
+                1.
+            },
+            args.map(std::path::PathBuf::from).collect(),
+        );
     }
     if mode == "operation-batches" {
         return learn::operation_batches(args.map(std::path::PathBuf::from).collect());
