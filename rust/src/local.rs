@@ -623,6 +623,9 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if mode == "audit-index" {
+        return native_search::audit(args.next().ok_or("index")?.as_ref());
+    }
     if mode == "score-trace" || mode == "latency-csv" {
         return metrics::run(
             mode == "latency-csv",

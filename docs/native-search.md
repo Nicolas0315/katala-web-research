@@ -81,3 +81,9 @@ The score-trace JSON includes ranks in label order. Each entry records the first
 The body trainer counts incorrect pages above the first accepted result twice and uses at most five results. Keep training traces separate from evaluation. Rust and NumPy pages receive extra lexical weight for short excerpts around signatures and parameter or return headings. Hybrid mode loads the reranker only for the primary encoder.
 
 Run `kwr-local latency-csv labels.json trace.json` to validate the trace and export round, one-based label position and milliseconds. The numeric position follows label order.
+
+## Adaptive retrieval and coverage checks
+
+Use `kwr-local audit-index rows.jsonl` for per-host indexed counts and counts of excerpts shorter than 140 characters. This does not measure completeness against a live documentation site. NumPy and PostgreSQL lexical fields now emphasize path components and lines containing parameter, return or syntax headings. Query expansion adds English terms after negative clauses have been removed.
+
+Set KWR_ENCODER=adaptive to load both encoders and run E5 only when the gap between the best two Ruri similarities is below 0.004. This heuristic saves inference work on separated results but still loads both models. Set KWR_PROFILE=1 on native_trace for a final resident-memory sample from /bin/ps and a count of secondary calls on stderr. The sample is in KiB and is not a peak. Older servers without secondary_e5 telemetry cannot report this count.

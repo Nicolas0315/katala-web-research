@@ -91,6 +91,30 @@ impl Index {
         field(title, 2.);
         field(parsed.path(), 0.5);
         field(body, 1.);
+        if matches!(parsed.host_str(), Some("www.postgresql.jp" | "numpy.org")) {
+            let terms = parsed
+                .path()
+                .split(['/', '.', '-', '_'])
+                .filter(|s| s.len() > 2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            field(&terms, 1.8);
+            field(
+                &body
+                    .lines()
+                    .filter(|l| {
+                        l.contains("Parameters")
+                            || l.contains("Returns")
+                            || l.contains("構文")
+                            || l.contains("概要")
+                    })
+                    .take(6)
+                    .map(|l| l.chars().take(160).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                1.4,
+            );
+        }
         if matches!(
             parsed.host_str(),
             Some("numpy.org" | "doc.rust-lang.org" | "docs.rs")
@@ -198,6 +222,7 @@ impl Index {
         let mut score = vec![0.; self.docs.len()];
         let goal = positive(raw);
         let mut keys = tokens(&goal);
+        keys.extend(expand_terms(&goal));
         keys.sort();
         keys.dedup();
         for key in &keys {
@@ -232,6 +257,10 @@ impl Index {
         if let Some(r) = &self.ranker {
             r.apply(&keys, &self.paths, &mut score);
         }
+        #[cfg(feature = "neural")]
+        let used_e5 = signals
+            .as_ref()
+            .is_some_and(|(_, (_, aux), _)| !aux.is_empty());
         #[cfg(feature = "neural")]
         let intent_channel = signals.as_ref().map(|(_, _, base)| {
             score
@@ -321,6 +350,10 @@ impl Index {
         response["evidence_policy"] = json!({"allow_claim":false,"next":if hits.is_empty(){"abstain"}else if supported{"verify_source"}else{"seek_more_evidence"}});
         if std::env::var_os("KWR_AUDIT").is_some() {
             response["shortlist"] = json!(shortlist);
+            #[cfg(feature = "neural")]
+            {
+                response["secondary_e5"] = json!(used_e5);
+            }
             response["candidates"] = json!(candidates);
         }
         Ok(response)
@@ -476,4 +509,60 @@ fn contract_sections() {
     let s = signature("intro Parameters axis Returns bool");
     assert!(s.contains("axis") && s.contains("bool") && !s.contains("intro"));
     assert!(signature("plain").is_empty());
+}
+
+fn expand_terms(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (jp, en) in [
+        ("配列", "array"),
+        ("次元", "dimension shape"),
+        ("軸", "axis"),
+        ("乱数", "random"),
+        ("分布", "distribution"),
+        ("整数", "integer"),
+        ("浮動小数", "float"),
+        ("欠損", "nan"),
+        ("並べ替", "sort"),
+        ("行列", "matrix"),
+        ("条件", "where"),
+        ("結合", "join"),
+        ("集計", "aggregate"),
+        ("索引", "index"),
+        ("権限", "grant privilege"),
+        ("複製", "replication"),
+        ("復元", "restore"),
+        ("接続", "connection"),
+        ("統計", "statistics"),
+        ("制約", "constraint"),
+        ("文字列", "string"),
+        ("非同期", "async"),
+        ("描画", "render"),
+        ("通知", "event"),
+        ("割り込み", "interrupt"),
+        ("メモリ", "memory"),
+    ] {
+        if q.contains(jp) {
+            out.extend(tokens(en));
+        }
+    }
+    out
+}
+#[test]
+fn bilingual_terms() {
+    assert!(expand_terms("配列の軸").contains(&"axis".to_string()));
+    assert!(expand_terms("ほか").is_empty());
+}
+pub fn audit(path: &Path) -> Result<()> {
+    let idx = Index::load(path)?;
+    let mut counts = std::collections::BTreeMap::new();
+    for (host, (_, _, body)) in idx.hosts.iter().zip(&idx.docs) {
+        let n = counts.entry(host).or_insert([0usize; 2]);
+        n[0] += 1;
+        n[1] += usize::from(body.chars().count() < 140);
+    }
+    println!(
+        "{}",
+        json!({"columns":["pages","short_under_140"],"hosts":counts})
+    );
+    Ok(())
 }
