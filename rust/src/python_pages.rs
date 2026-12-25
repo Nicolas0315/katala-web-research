@@ -117,3 +117,83 @@ fn function_body_and_tail_are_indexed() {
     assert!(rows[0].2.starts_with("os.getenv"));
     assert!(p.search(&[]).is_empty());
 }
+
+impl Pages {
+    pub fn load_web(path: PathBuf, docs: &[(String, String, String)]) -> Result<Self> {
+        let ids = docs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (d.0.as_str(), i))
+            .collect::<HashMap<_, _>>();
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut stmt=db.prepare("SELECT url,content FROM pages WHERE (url LIKE 'https://ja.react.dev/%' OR url LIKE 'https://www.typescriptlang.org/%') AND content IS NOT NULL ORDER BY url")?;
+        let mut rows = stmt.query([])?;
+        let mut pages = Self::default();
+        while let Some(row) = rows.next()? {
+            let url: String = row.get(0)?;
+            if let Some(&id) = ids.get(url.as_str()) {
+                let text: String = row.get(1)?;
+                let mut chars = text.chars().peekable();
+                while chars.peek().is_some() {
+                    let part: String = chars.by_ref().take(720).collect();
+                    pages.add(id, &format!("{}¶\n{}", docs[id].1, part));
+                }
+            }
+        }
+        Ok(pages)
+    }
+    pub fn web_matches(&self, q: &str) -> Vec<(usize, f64, &str)> {
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
+        let mut keys = super::native_search::tokens(q);
+        for (jp, en) in [
+            ("型", "type types"),
+            ("型検査", "checker checking check"),
+            ("タグ構文", "jsx tsx elements"),
+            ("保護", "protected private access"),
+            ("制限", "access protected private"),
+            ("派生", "derived extends protected"),
+            ("オーバーロード", "overloads signatures"),
+            ("タプル", "tuple tuples variadic"),
+            ("型宣言", "declaration files structure"),
+            ("型注釈", "annotations annotation"),
+            ("共用体", "union unions"),
+            ("型変換", "assertions casting"),
+            ("資源", "disposal disposable resources"),
+            ("解放", "dispose disposal using"),
+            ("型引数", "generic parameter arguments"),
+            ("型推論", "inference inferred"),
+            ("型ガード", "guard narrowing"),
+            ("列挙", "enum"),
+            ("設定", "config configuration"),
+            ("クラス", "class classes"),
+            ("継承", "extends inheritance"),
+            ("関数", "function functions"),
+            ("結合", "union intersection"),
+            ("抽象", "abstract"),
+            ("読み取り専用", "readonly"),
+            ("変換", "transform compile"),
+            ("非同期", "async await promise"),
+            ("モジュール", "module modules import export"),
+            ("宣言", "declaration declarations"),
+            ("オプション", "options"),
+            ("互換", "compatibility"),
+            ("コンポーネント", "component components"),
+            ("再描画", "レンダー render rendering"),
+            ("状態", "state ステート"),
+            ("画面部品", "component コンポーネント"),
+            ("静的検査", "lint eslint"),
+            ("最適化", "compiler コンパイラ optimize"),
+            ("移行", "migration upgrade"),
+            ("更新", "update upgrade"),
+        ] {
+            if q.contains(jp) {
+                keys.extend(super::native_search::tokens(en))
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        self.search(&keys)
+    }
+}

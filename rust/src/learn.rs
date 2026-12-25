@@ -652,3 +652,52 @@ pub fn select_sources(paths: Vec<std::path::PathBuf>) -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
 }
+
+/// Combine the frozen legacy exclusion set with subsequent training and test pages.
+pub fn exclude_sources(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [legacy, prior @ ..] = paths.as_slice() else {
+        return Err("exclude-sources LEGACY [LABELS...]".into());
+    };
+    let mut urls = BTreeSet::new();
+    for u in read::<Vec<String>>(legacy)? {
+        urls.insert(identity(&u)?);
+    }
+    for path in prior {
+        for row in read::<Vec<Value>>(path)? {
+            if let Some(gold) = row["gold"].as_array().filter(|x| !x.is_empty()) {
+                for u in gold {
+                    urls.insert(identity(u.as_str().ok_or("invalid gold URL")?)?);
+                }
+            } else {
+                urls.insert(identity(row["url"].as_str().ok_or("missing URL")?)?);
+            }
+        }
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &urls)?;
+    Ok(())
+}
+
+pub fn filter_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [input] = paths.as_slice() else {
+        return Err("filter-operations INPUT".into());
+    };
+    let mut rows: Vec<Value> = read(input)?;
+    rows.retain(|r| {
+        r["query"].as_str().is_some_and(|q| {
+            operation_prompt(q)
+                && ![
+                    "講演",
+                    "視聴",
+                    "交流会",
+                    "協力者の名前",
+                    "研究開発の試行",
+                    "書籍を",
+                    "書籍の",
+                ]
+                .iter()
+                .any(|x| q.contains(x))
+        })
+    });
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}

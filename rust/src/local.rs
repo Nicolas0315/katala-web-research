@@ -707,6 +707,12 @@ fn main() -> Result<()> {
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "filter-operations" {
+        return learn::filter_operations(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "exclude-sources" {
+        return learn::exclude_sources(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "select-sources" {
         return learn::select_sources(args.map(std::path::PathBuf::from).collect());
     }

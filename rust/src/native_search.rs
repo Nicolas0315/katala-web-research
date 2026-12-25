@@ -7,6 +7,8 @@ pub struct Index {
     evidence: evidence::Evidence,
     specialist: technical::Specialist,
     tech: technical::Tags,
+    web: python_pages::Pages,
+    recall: bool,
     python: python_pages::Pages,
     contracts: contracts::Sparse,
     top: Option<pairwise::Model>,
@@ -293,7 +295,11 @@ impl Index {
         if let Some(path) = std::env::var_os("KWR_FIRST") {
             idx.first = Some(serde_json::from_reader(File::open(path)?)?);
         }
+        idx.recall = std::env::var("KWR_RANK29").as_deref() == Ok("1");
         if let Some(p) = std::env::var_os("KWR_SECTIONS") {
+            if idx.recall {
+                idx.web = python_pages::Pages::load_web(p.clone().into(), &idx.docs)?;
+            }
             idx.sections = sections::Sections::load(p.into(), &idx.docs)?;
         }
         if let Some(path) = std::env::var_os("KWR_CONTRACTS") {
@@ -640,6 +646,21 @@ impl Index {
             hits.sort_by(order);
             retain_evidence(&mut hits, 64, &preferred);
         }
+        let web = self.web.web_matches(&goal);
+        if !web.is_empty() {
+            let mut keep = Vec::new();
+            for &(id, value, _) in web.iter().take(6) {
+                let boost = 0.001 * value.min(75.);
+                if let Some(h) = hits.iter_mut().find(|h| h.0 == id) {
+                    h.1 += boost
+                } else {
+                    hits.push((id, score[id] + boost));
+                }
+                keep.push(id);
+            }
+            hits.sort_by(order);
+            retain_evidence(&mut hits, 64, &keep);
+        }
         self.evidence.apply(&goal, &mut hits);
         self.tech.apply(&goal, &mut hits);
         let enhanced = std::env::var("KWR_RANK26").as_deref() == Ok("1");
@@ -733,6 +754,31 @@ impl Index {
                 anchors.retain(|i| hits.iter().any(|h| h.0 == *i));
                 anchors.sort_by_key(|i| hits.iter().position(|h| h.0 == *i));
                 anchors.truncate(5);
+            }
+            if self.recall {
+                let infra = |i: usize| {
+                    matches!(
+                        self.hosts[i].as_str(),
+                        "docs.docker.com" | "developers.cloudflare.com"
+                    )
+                };
+                if hits.iter().take(8).any(|h| infra(h.0))
+                    || ["コンテナ", "イメージ", "エッジ", "配信網", "ビルド"]
+                        .iter()
+                        .any(|x| goal.contains(x))
+                {
+                    for (id, _) in hits.iter().filter(|h| infra(h.0)).take(4) {
+                        if !anchors.contains(id) {
+                            anchors.push(*id)
+                        }
+                    }
+                }
+                if let Some(&(id, v, _)) = web.first()
+                    && v >= 38.
+                    && !anchors.contains(&id)
+                {
+                    anchors.push(id)
+                }
             }
             let compact = std::env::var("KWR_COMPACT").as_deref() == Ok("1")
                 && !hits
@@ -880,6 +926,10 @@ impl Index {
             adjust(&mut hits, 1.);
             hits.sort_by(order);
         }
+        if self.recall {
+            technical::rust_contrast(&goal, &self.docs, &mut hits);
+            hits.sort_by(order);
+        }
         if protected.len() >= 3 {
             retain_evidence(&mut hits, 5, &protected);
         }
@@ -905,7 +955,7 @@ impl Index {
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
  use sha2::{Sha256,Digest};
  let (url,title,lead)=&self.docs[id];
- let snippet=python.iter().find(|x|x.0==id).map(|x|x.2).unwrap_or_else(||sections.get(&id).map_or(lead.as_str(),|(_,s)|*s));
+ let snippet=web.iter().chain(python.iter()).find(|x|x.0==id).map(|x|x.2).unwrap_or_else(||sections.get(&id).map_or(lead.as_str(),|(_,s)|*s));
  let digest=format!("{:x}",Sha256::digest(snippet.as_bytes()));
  json!({"url":url,"title":title,"snippet":snippet,"rank":rank+1,"score":s,"source":"native-local","metadata":{"snippet_sha256":digest,"verified":false}})
  }).collect();

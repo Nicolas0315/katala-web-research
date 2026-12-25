@@ -56,6 +56,9 @@ impl Client {
 }
 fn main() -> Result<()> {
     let a = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if a.first().is_some_and(|s| s == "compare") {
+        return compare(&a[1..]);
+    }
     if a.len() != 8 {
         return Err(std::io::Error::other(
             "BIN INDEX MODELS CACHE INTENT WARMUP LABELS ROUNDS",
@@ -94,6 +97,7 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_RANK26").map(|p| ("KWR_RANK26", p)))
             .envs(std::env::var_os("KWR_RANK27").map(|p| ("KWR_RANK27", p)))
             .envs(std::env::var_os("KWR_RANK28").map(|p| ("KWR_RANK28", p)))
+            .envs(std::env::var_os("KWR_RANK29").map(|p| ("KWR_RANK29", p)))
             .envs(std::env::var_os("KWR_COMPACT").map(|p| ("KWR_COMPACT", p)))
             .envs(std::env::var_os("KWR_XLM").map(|p| ("KWR_XLM", p)))
             .envs(std::env::var_os("KWR_PYTHON_PAGES").map(|p| ("KWR_PYTHON_PAGES", p)))
@@ -242,4 +246,36 @@ fn secondary_calls(rows: &[Value]) -> Option<usize> {
 fn unknown_is_not_zero() {
     assert_eq!(secondary_calls(&[json!({})]), None);
     assert_eq!(secondary_calls(&[json!({"secondary_e5":false})]), Some(0));
+}
+
+/// Execute the same workload in both orders. Never pass the label file to the child.
+fn compare(args: &[std::ffi::OsString]) -> Result<()> {
+    let [base, trial, dir, workload @ ..] = args else {
+        return Err(bad());
+    };
+    if workload.len() != 7 || std::fs::read(base)? == std::fs::read(trial)? {
+        return Err(bad());
+    }
+    let root = std::path::Path::new(dir);
+    std::fs::create_dir(root)?;
+    for (name, bin, enabled) in [
+        ("base", base, false),
+        ("trial", trial, true),
+        ("trial2", trial, true),
+        ("base2", base, false),
+    ] {
+        let mut child = Command::new(std::env::current_exe()?);
+        child.arg(bin).args(workload).env_remove("KWR_RANK29");
+        if enabled {
+            child.env("KWR_RANK29", "1");
+        }
+        let status = child
+            .stdout(File::create_new(root.join(format!("{name}.json")))?)
+            .stderr(File::create_new(root.join(format!("{name}.profile")))?)
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("{name} failed: {status}")));
+        }
+    }
+    Ok(())
 }

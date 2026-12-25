@@ -375,3 +375,9 @@ The extract-operations INDEX MANIFEST command joins an ordered JSON array of pro
 KWR_RANK28=1 extracts bounded argument, result and example text from available document bodies. It scores Japanese object, action and constraint cues against page signatures. With KWR_SELECTIVE=1 same-host leaders within 0.012 use these excerpts in the multilingual tie breaker. Other hosts use the existing 0.002 threshold. A shared host does not guarantee similar APIs.
 
 Use select-sources INDEX RULES EXCLUDED_URLS to produce an ordered manifest for extract-operations. RULES is a JSON array of [topic, URL prefix, maximum count] triples. Earlier prefixes take priority. EXCLUDED_URLS is a JSON array of prior page URLs. Fragment variants are excluded together. Supply locale aliases separately. The command selects by a deterministic URL digest and reports availability. Verify page status and run check-split before evaluation. Balanced labels support five groups of twenty or ten groups of ten.
+
+### P29 retrieval and paired runs
+
+Enable KWR_RANK29=1 to search local React and TypeScript passages from KWR_SECTIONS (read-only SQLite, matching index URLs only), contrast Rust types, and retain infrastructure candidates within the existing limit. Missing pages are not downloaded. Keep this experiment disabled until validated on your workload.
+
+Use exclude-sources LEGACY [LABELS ...] to merge a frozen URL array and later gold or training rows. Use filter-operations INPUT to reject additional non-procedural requests after join-operations. Review ambiguity separately. For trusted local binaries run native_trace compare BASE TRIAL NEW_DIRECTORY INDEX MODELS CACHE INTENT WARMUP BLIND ROUNDS. It rejects identical executables and runs baseline, trial, trial, baseline with KWR_RANK29 set only on trial. Use evaluate-pair on the resulting base, base2, trial and trial2 traces. Never pass the answer key to the trace runner.
