@@ -23,10 +23,11 @@ pub struct Index {
     paths: HashMap<String, Vec<usize>>,
     goals: Vec<intent::Goal>,
     hosts: Vec<String>,
-    views: Vec<String>,
+    pub(super) views: Vec<String>,
     #[cfg(feature = "neural")]
     models: Option<neural::Models>,
-    docs: Vec<(String, String, String)>,
+    pub(super) docs: Vec<(String, String, String)>,
+    guide: Option<guide::Guide>,
     postings: HashMap<String, Vec<(usize, f64)>>,
     seen: HashSet<String>,
 }
@@ -213,6 +214,9 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            guide: std::env::var_os("KWR_GUIDE")
+                .map(|p| guide::Guide::load(p.into()))
+                .transpose()?,
             top: std::env::var_os("KWR_TOP")
                 .map(|p| pairwise::Model::load(p.into()))
                 .transpose()?,
@@ -401,7 +405,8 @@ impl Index {
                 score[id] += 0.14 * coverage;
             }
         }
-        let sections = self.sections.matches(&goal);
+        let expanded = self.guide.as_ref().map(|g| g.expand(&goal));
+        let sections = self.sections.matches(expanded.as_deref().unwrap_or(&goal));
         for (&i, (value, _)) in &sections {
             if score[i] > 0. {
                 score[i] += 0.0015 * value.min(45.);
@@ -684,7 +689,13 @@ impl Index {
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
-            model.refine(&goal, &self.views, &self.docs, &mut hits)?;
+            model.refine(
+                &goal,
+                &self.views,
+                &self.docs,
+                &mut hits,
+                self.guide.as_ref(),
+            )?;
             hits.sort_by(order);
         }
         if let Some(model) = &self.first {

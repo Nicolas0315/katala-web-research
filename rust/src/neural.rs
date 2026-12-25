@@ -2,7 +2,7 @@ use super::*;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::modernbert::{
-    Config, ModernBert, ModernBertForSequenceClassification as Classifier,
+    Config, ModernBert, ModernBertForSequenceClassification as Legacy,
 };
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -154,7 +154,14 @@ impl Models {
         };
         let reranker = if primary {
             let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
-            Some((pair, Classifier::load(v, &c)?))
+            Some((
+                pair,
+                if std::env::var_os("KWR_GUIDE").is_some() {
+                    Classifier::load(v, &c)?
+                } else {
+                    Classifier::Legacy(Box::new(Legacy::load(v, &c)?))
+                },
+            ))
         } else {
             None
         };
@@ -287,6 +294,7 @@ impl Models {
         docs: &[String],
         sources: &[(String, String, String)],
         hits: &mut [(usize, f64)],
+        guide: Option<&guide::Guide>,
     ) -> Result<()> {
         if hits.is_empty() {
             return Ok(());
@@ -303,12 +311,20 @@ impl Models {
         let (pair, rank) = self.reranker.as_ref().ok_or("missing reranker")?;
         let (x, m) = batch(pair, &entries, 32)?;
         let logits = rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
-        for (i, (_, s)) in hits.iter_mut().enumerate() {
+        for (i, (id, s)) in hits.iter_mut().enumerate() {
             let v = match logits.get(n + i) {
                 Some(raw) => 0.75 * logits[i] + 0.25 * raw,
                 None => logits[i],
             };
-            *s += 0.009 * f64::from(v)
+            let scale = guide
+                .and_then(|g| g.scales.get(pairwise::family(&sources[*id].0)))
+                .copied()
+                .unwrap_or(1.);
+            *s += if guide.is_some() {
+                0.0045 * scale * f64::from(v)
+            } else {
+                0.009 * f64::from(v)
+            }
         }
         Ok(())
     }
@@ -413,4 +429,63 @@ fn query_prefix(e5: bool, q: &str) -> String {
 fn encoder_specific_query_format() {
     assert_eq!(query_prefix(true, "検索"), "query: 検索");
     assert_eq!(query_prefix(false, "検索"), "検索クエリ: 検索");
+}
+
+pub struct Frozen(Tokenizer, Classifier);
+impl Frozen {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let (tok, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
+        Ok(Self(tok, Classifier::load(v, &c)?))
+    }
+    pub fn score(&self, q: &str, ids: &[usize], views: &[String]) -> Result<Vec<f64>> {
+        let pairs = ids
+            .iter()
+            .map(|&i| (q, Some(views[i].as_str())))
+            .collect::<Vec<_>>();
+        let (x, m) = batch(&self.0, &pairs, 32)?;
+        let values = self.1.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
+        if values.len() != ids.len() || values.iter().any(|x| !x.is_finite()) {
+            return Err("invalid scores".into());
+        }
+        Ok(values.into_iter().map(f64::from).collect())
+    }
+}
+
+// Candle's classification wrapper applies softmax over the label axis.
+// A scalar reranker needs its pre-softmax regression score.
+enum Classifier {
+    Legacy(Box<Legacy>),
+    Scalar(Box<Scalar>),
+}
+struct Scalar {
+    encoder: ModernBert,
+    dense: candle_nn::Linear,
+    norm: candle_nn::LayerNorm,
+    output: candle_nn::Linear,
+}
+impl Classifier {
+    fn load(v: VarBuilder<'static>, c: &Config) -> Result<Self> {
+        let h = c.hidden_size;
+        Ok(Self::Scalar(Box::new(Scalar {
+            encoder: ModernBert::load(v.clone(), c)?,
+            dense: candle_nn::linear_no_bias(h, h, v.pp("head.dense"))?,
+            norm: candle_nn::layer_norm_no_bias(h, c.layer_norm_eps, v.pp("head.norm"))?,
+            output: candle_nn::linear(h, 1, v.pp("classifier"))?,
+        })))
+    }
+    fn forward(&self, x: &Tensor, m: &Tensor) -> candle_core::Result<Tensor> {
+        use candle_core::IndexOp;
+        match self {
+            Self::Legacy(model) => model.forward(x, m),
+            Self::Scalar(model) => model
+                .encoder
+                .forward(x, m)?
+                .i((.., 0, ..))?
+                .contiguous()?
+                .apply(&model.dense)?
+                .gelu_erf()?
+                .apply(&model.norm)?
+                .apply(&model.output),
+        }
+    }
 }

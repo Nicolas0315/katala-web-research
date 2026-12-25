@@ -510,7 +510,7 @@ pub fn join_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
 }
-fn operation_prompt(q: &str) -> bool {
+pub(super) fn operation_prompt(q: &str) -> bool {
     static INVALID: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new("[a-zA-Zａ-ｚＡ-Ｚ0-9０-９/_]|読む|確認|調べ|参照|知る|使い方|仕様|説明|見る|探す|学ぶ|把握|知りたい|理解|学び|仕組み|確認したい|ナムパイ|ナンパイ|パイソン|ラスト言語|リナックス|ジャバスクリプト|モジラ|エムディーエヌ").unwrap()
     });

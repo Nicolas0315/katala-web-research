@@ -17,7 +17,7 @@ struct Trace {
 }
 type Groups = std::collections::BTreeMap<String, Features>;
 pub struct Model(Features, Groups);
-fn family(url: &str) -> &'static str {
+pub(super) fn family(url: &str) -> &'static str {
     for (prefix, f) in [
         ("https://doc.rust-lang.org/", "rust"),
         ("https://numpy.org/", "numpy"),

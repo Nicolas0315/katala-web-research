@@ -412,3 +412,34 @@ pub fn domains(paths: Vec<std::path::PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn audit_blind(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, prompts] = paths.as_slice() else {
+        return Err("audit-blind LABELS PROMPTS".into());
+    };
+    let rows: Vec<Value> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let input: Vec<Value> = serde_json::from_reader(std::fs::File::open(prompts)?)?;
+    let expected = blind_rows(&rows)?;
+    if expected != input {
+        return Err("changed or unblinded prompts".into());
+    }
+    let mut seen = HashSet::new();
+    for r in &rows {
+        let q = r["query"].as_str().ok_or("query")?;
+        let g = r["gold"].as_array().ok_or("gold")?;
+        let url = g.first().and_then(Value::as_str).ok_or("missing URL")?;
+        if !learn::operation_prompt(q)
+            || !q.contains("たい")
+            || g.len() != 1
+            || !url.starts_with("https://")
+            || !seen.insert(canonical(url))
+        {
+            return Err("invalid operation or repeated page".into());
+        }
+    }
+    println!(
+        "{}",
+        json!({"operations":input.len(),"pages":seen.len(),"blind":true})
+    );
+    Ok(())
+}
