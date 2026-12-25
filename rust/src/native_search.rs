@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    context: Option<context::Context>,
     retention: bool,
     operations: bool,
     sqlite_terms: bool,
@@ -94,6 +95,9 @@ impl Index {
             .ok_or("missing content")?;
         if !self.seen.insert(url.to_owned()) {
             return Ok(());
+        }
+        if let Some(c) = &mut self.context {
+            c.add(d, title, body);
         }
         self.hosts
             .push(parsed.host_str().unwrap_or_default().into());
@@ -204,6 +208,9 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            context: std::env::var_os("KWR_CONTEXT")
+                .map(|p| context::Context::load(p.into()))
+                .transpose()?,
             retention: std::env::var("KWR_RETENTION").as_deref() == Ok("1"),
             operations: std::env::var("KWR_OPERATIONS").as_deref() == Ok("1"),
             sqlite_terms: std::env::var("KWR_SQLITE_TERMS").as_deref() == Ok("1"),
@@ -373,6 +380,14 @@ impl Index {
                 score[id] += 0.14 * coverage;
             }
         }
+        let evidence = self.context.as_ref().map(|c| c.scores(&goal));
+        if let Some(v) = &evidence {
+            for (s, x) in score.iter_mut().zip(v) {
+                if *s > 0. {
+                    *s += 0.012 * x;
+                }
+            }
+        }
         let intent = intent::Goal::parse(&goal);
         for (s, doc) in score.iter_mut().zip(&self.goals) {
             if *s > 0. {
@@ -523,7 +538,15 @@ impl Index {
                 std::env::var("KWR_WIDE_RERANK").as_deref() == Ok("1"),
             );
             if self.retention {
-                retain_evidence(&mut hits, budget.max(11), &anchors);
+                retain_evidence(
+                    &mut hits,
+                    if self.context.is_some() {
+                        budget.clamp(9, 13)
+                    } else {
+                        budget.max(11)
+                    },
+                    &anchors,
+                );
             } else {
                 hits.truncate(budget);
             }
@@ -538,7 +561,14 @@ impl Index {
             let count = hits.len().min(5);
             for (id, s) in &mut hits[..count] {
                 let (_, title, text) = &self.docs[*id];
-                *s += 0.045 * model.predict(&body::Passage::new(title, text), &keys, intent);
+                let temp;
+                let passage = if let Some((_, docs)) = &self.body {
+                    &docs[*id]
+                } else {
+                    temp = body::Passage::new(title, text);
+                    &temp
+                };
+                *s += 0.045 * model.predict(passage, &keys, intent);
             }
             hits[..count].sort_by(order);
         }
@@ -546,6 +576,18 @@ impl Index {
             for (id, s) in &mut hits {
                 if let Some(c) = matched.get(id) {
                     *s += 0.18 * c;
+                }
+            }
+            hits.sort_by(order);
+        }
+        if let Some(v) = &evidence {
+            let mut counts = HashMap::new();
+            for (id, _) in &hits {
+                *counts.entry(&self.hosts[*id]).or_insert(0usize) += 1;
+            }
+            for (id, s) in &mut hits {
+                if counts[&self.hosts[*id]] > 1 {
+                    *s += 0.013 * v[*id];
                 }
             }
             hits.sort_by(order);
