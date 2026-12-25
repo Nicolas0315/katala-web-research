@@ -242,13 +242,11 @@ impl Models {
         }
         Ok((dense, aux))
     }
+    fn query_text(&self, q: &str) -> String {
+        query_prefix(matches!(self.encoder, Encoder::E5(_)), q)
+    }
     fn similarities(&self, q: &str) -> Result<Vec<f64>> {
-        let v = self
-            .vectors(&[match self.encoder {
-                Encoder::E5(_) => format!("query: {q}"),
-                _ => format!("検索クエリ: {q}"),
-            }])?
-            .remove(0);
+        let v = self.vectors(&[self.query_text(q)])?.remove(0);
 
         let mut v = v;
         if !self.weights.is_empty() {
@@ -366,7 +364,7 @@ impl Models {
         for chunk in pairs.chunks(16) {
             let texts = chunk
                 .iter()
-                .map(|p| format!("検索クエリ: {}", positive(&p[0])))
+                .map(|p| self.query_text(&positive(&p[0])))
                 .collect::<Vec<_>>();
             for (v, p) in self.vectors(&texts)?.iter().zip(chunk) {
                 let offset = |s: &str| {
@@ -390,4 +388,17 @@ impl Models {
         }
         Ok(())
     }
+}
+
+fn query_prefix(e5: bool, q: &str) -> String {
+    if e5 {
+        format!("query: {q}")
+    } else {
+        format!("検索クエリ: {q}")
+    }
+}
+#[test]
+fn encoder_specific_query_format() {
+    assert_eq!(query_prefix(true, "検索"), "query: 検索");
+    assert_eq!(query_prefix(false, "検索"), "検索クエリ: 検索");
 }
