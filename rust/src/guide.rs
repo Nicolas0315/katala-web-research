@@ -88,8 +88,8 @@ pub fn fit(paths: Vec<PathBuf>) -> Result<()> {
     for pair in rest.chunks_exact(2) {
         let labels: Vec<Value> = serde_json::from_reader(File::open(&pair[0])?)?;
         let trace: Vec<Value> = serde_json::from_reader(File::open(&pair[1])?)?;
-        if labels.is_empty() || trace.is_empty() || !trace.len().is_multiple_of(labels.len()) {
-            return Err("invalid trace size".into());
+        if !stable_rounds(&trace, labels.len()) {
+            return Err("invalid or inconsistent trace rounds".into());
         }
         for (l, r) in labels.iter().zip(trace.iter()) {
             if l["id"].as_str().is_none() || l["id"] != r["id"] {
@@ -197,4 +197,32 @@ fn calibrate(m: &[f64]) -> f64 {
 fn hard_negative_calibration() {
     assert!(calibrate(&[1.; 10]) > 1.);
     assert!(calibrate(&[-1.; 10]) < 1.);
+}
+
+#[cfg(any(feature = "neural", test))]
+fn stable_rounds(trace: &[Value], n: usize) -> bool {
+    n > 0
+        && !trace.is_empty()
+        && trace.len().is_multiple_of(n)
+        && trace.iter().enumerate().all(|(i, row)| {
+            let first = &trace[i % n];
+            row["id"].is_string()
+                && row["urls"].is_array()
+                && row["id"] == first["id"]
+                && row["urls"] == first["urls"]
+        })
+}
+#[test]
+fn validates_later_rounds() {
+    let a = json!({"id":"a","urls":["a"],"ms":1});
+    let mut b = a.clone();
+    b["ms"] = json!(2);
+    assert!(stable_rounds(&[a.clone(), b.clone()], 1));
+    b["urls"] = json!(["b"]);
+    assert!(!stable_rounds(&[a.clone(), b], 1));
+    assert!(!stable_rounds(
+        &[a.clone(), json!({"id":"b","urls":["a"]})],
+        1
+    ));
+    assert!(!stable_rounds(&[], 0));
 }
