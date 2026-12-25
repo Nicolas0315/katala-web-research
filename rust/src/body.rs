@@ -78,7 +78,7 @@ struct Trace {
     id: String,
     urls: Vec<String>,
 }
-pub fn train(first: bool, paths: Vec<PathBuf>) -> Result<()> {
+pub fn train(by_domain: bool, first: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
         return Err("fit-body CORPUS LABELS TRACE ...".into());
     }
@@ -99,13 +99,14 @@ pub fn train(first: bool, paths: Vec<PathBuf>) -> Result<()> {
             });
     }
     let mut pairs = Vec::new();
+    let mut groups = std::collections::BTreeMap::<String, Vec<Features>>::new();
     for chunk in paths[1..].chunks_exact(2) {
         let labels: Vec<Label> = serde_json::from_reader(File::open(&chunk[0])?)?;
         let rows: Vec<Trace> = serde_json::from_reader(File::open(&chunk[1])?)?;
         if labels.is_empty() || rows.is_empty() || !rows.len().is_multiple_of(labels.len()) {
             return Err("invalid training trace".into());
         }
-        if first
+        if (first || by_domain)
             && rows
                 .iter()
                 .zip(rows.iter().skip(labels.len()))
@@ -128,6 +129,7 @@ pub fn train(first: bool, paths: Vec<PathBuf>) -> Result<()> {
                     .ok_or("training URL absent")?;
                 Ok(Passage::new(title, text).features(&keys, goal))
             };
+            let start = pairs.len();
             let good = feature(l.gold.first().ok_or("missing label")?)?;
             if first {
                 if let Some(url) = r.urls.first().filter(|u| !learn::accepted(&l.gold, u)) {
@@ -149,10 +151,34 @@ pub fn train(first: bool, paths: Vec<PathBuf>) -> Result<()> {
                     pairs.push(diff);
                 }
             }
+            if by_domain {
+                let u = url::Url::parse(&l.gold[0])?;
+                let host = u
+                    .host_str()
+                    .ok_or("host")?
+                    .trim_start_matches("www.")
+                    .to_owned();
+                groups
+                    .entry(host)
+                    .or_default()
+                    .extend_from_slice(&pairs[start..]);
+            }
         }
     }
     if pairs.is_empty() {
         return Err("no negative examples".into());
+    }
+    if by_domain {
+        let models = groups
+            .into_iter()
+            .filter(|(_, v)| v.len() >= 12)
+            .map(|(h, v)| (h, Model::fit(&v)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if models.is_empty() {
+            return Err("not enough domain pairs".into());
+        }
+        serde_json::to_writer(std::io::stdout().lock(), &models)?;
+        return Ok(());
     }
     eprintln!("{} training pairs", pairs.len());
     serde_json::to_writer(std::io::stdout().lock(), &Model::fit(&pairs))?;

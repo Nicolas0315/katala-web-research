@@ -5,6 +5,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 #[derive(Default)]
 pub struct Index {
     sqlite_terms: bool,
+    domains: HashMap<String, body::Model>,
     first: Option<body::Model>,
     domain_recovery: bool,
     passage_rescue: bool,
@@ -237,6 +238,9 @@ impl Index {
             idx.passage_rescue = std::env::var("KWR_PASSAGE_RESCUE").as_deref() == Ok("1");
             idx.body = Some((model, passages));
         }
+        if let Some(p) = std::env::var_os("KWR_DOMAINS") {
+            idx.domains = serde_json::from_reader(File::open(p)?)?;
+        }
         if let Some(path) = std::env::var_os("KWR_FIRST") {
             idx.first = Some(serde_json::from_reader(File::open(path)?)?);
         }
@@ -291,7 +295,7 @@ impl Index {
         };
         if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
-                if *s > 0. && h == domain {
+                if *s > 0. && h.trim_start_matches("www.") == domain.trim_start_matches("www.") {
                     *s += 0.04 * margin
                 }
             }
@@ -300,7 +304,7 @@ impl Index {
             && let Some(domain) = target_domain(&goal)
         {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
-                if *s > 0. && h == domain {
+                if *s > 0. && h.trim_start_matches("www.") == domain.trim_start_matches("www.") {
                     *s += 0.045;
                 }
             }
@@ -378,7 +382,12 @@ impl Index {
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {
             for (id, s) in &mut hits {
-                *s += 0.065 * model.predict(&docs[*id], &keys, intent);
+                let global = model.predict(&docs[*id], &keys, intent);
+                let local = self
+                    .domains
+                    .get(self.hosts[*id].trim_start_matches("www."))
+                    .map_or(global, |m| m.predict(&docs[*id], &keys, intent));
+                *s += 0.065 * (0.75 * global + 0.25 * local);
             }
             hits.sort_by(order);
         }

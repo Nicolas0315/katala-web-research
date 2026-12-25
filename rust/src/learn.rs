@@ -378,3 +378,54 @@ fn timing_repeats_must_agree() {
     assert!(validate_repeats(&[p("a", "x"), p("b", "x")], 1).is_err());
     assert!(validate_repeats(&[p("a", "x"), p("a", "y")], 1).is_err());
 }
+
+// Build a balanced evaluation set from pre-screened, ordered operation prompts.
+pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [input, corpus] = paths.as_slice() else {
+        return Err("make-labels CANDIDATES CORPUS".into());
+    };
+    let rows: Vec<Value> = read(input)?;
+    let mut urls = BTreeSet::new();
+    for line in BufReader::new(File::open(corpus)?).lines() {
+        let doc: Value = serde_json::from_str(&line?)?;
+        if let Some(u) = doc["url"].as_str() {
+            urls.insert(u.to_owned());
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut questions = BTreeSet::new();
+    let mut ids = BTreeSet::new();
+    let mut groups = BTreeMap::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let s = |k: &str| {
+            row[k]
+                .as_str()
+                .filter(|x| !x.trim().is_empty())
+                .ok_or("missing field")
+        };
+        let topic = s("topic")?.to_owned();
+        let n = groups.entry(topic.clone()).or_insert(0usize);
+        if *n >= 20 {
+            continue;
+        }
+        let id = s("id")?;
+        let q = s("query")?.trim();
+        let u = s("url")?;
+        if !urls.contains(u)
+            || !ids.insert(id.to_owned())
+            || !questions.insert(q.to_owned())
+            || !seen.insert(identity(u)?)
+            || q.chars().any(|c| c.is_ascii_alphanumeric())
+        {
+            return Err("invalid or duplicate operation".into());
+        }
+        out.push(json!({"id":id,"topic":topic,"query":q,"kind":"intent","gold":[u]}));
+        *n += 1;
+    }
+    if groups.len() != 5 || out.len() != 100 {
+        return Err("expected five groups of twenty".into());
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &out)?;
+    Ok(())
+}
