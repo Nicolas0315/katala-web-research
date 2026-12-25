@@ -357,3 +357,7 @@ Set `KWR_RANK24=1` to score Rust integer widths, signedness, vector lanes and Ru
 Use `kwr-local train-specialists LABELS TRACE [LABELS TRACE ...] > weights.json` with trusted historical labels and corresponding ranked traces. Pair IDs within each input pair. Training uses the first gold URL and first matching trace round, comparing it to incorrect same-domain results. The bounded margin updates produce separate Rust and NumPy weight vectors. Reserve separate tuning and evaluation sets.
 
 Set `KWR_RANK25` to the local weights file and leave `KWR_RANK24` unset. The loader precomputes document features. Query-time bonuses are reused before shortlist selection and final evidence retention. Rust widths, lane counts, type and constant markers and NumPy array families and reverse operators are heuristic features. Other hosts receive no direct bonus. This experiment is disabled by default.
+
+### P26 operator experiment
+
+With KWR_RANK25 pointing to a trusted local model, set KWR_RANK26=1 to distinguish standard, reflected and in-place NumPy operations and Rust constant, trait and vector signatures. With compact fusion, the reranking limits are 10–12 slots (14–16 on Rust-heavy lists). Up to two high-scoring specialist matches can join the existing preferred list inside that budget. This heuristic cannot recover a page absent from the initial candidates. Use train-specialists-scaled with the same arguments as train-specialists to apply the 0.4 experimental multiplier in Rust.

@@ -301,6 +301,9 @@ const EXTRAS: &[(&str, &str)] = &[
 ];
 #[derive(Default, Clone, Copy)]
 struct Signature {
+    arith: u64,
+    mode: u8,
+    types: u64,
     domain: u8,
     ops: u64,
     tags: u64,
@@ -317,6 +320,25 @@ fn query(s: &str) -> Signature {
     let n = numbers(s);
     Signature {
         domain: 0,
+        types: query_bits(s, TYPES),
+        arith: query_bits(s, ARITH),
+        mode: if [
+            "上書き",
+            "破壊的",
+            "その場で",
+            "代入",
+            "自体を更新",
+            "直接更新",
+        ]
+        .iter()
+        .any(|x| s.contains(x))
+        {
+            3
+        } else if s.contains("右辺") || s.contains("右側のオペランド") {
+            2
+        } else {
+            1
+        },
         ops: query_bits(s, OPERATORS),
         tags: query_bits(s, EXTRAS),
         width: before(&n, "ビット"),
@@ -394,6 +416,17 @@ fn page(url: &str) -> Signature {
             path.push_str(".forward")
         }
     }
+    if rust {
+        p.types = page_bits(&path, TYPES);
+        if p.kind == b'u' {
+            p.types |= 1 << 11
+        }
+        if p.kind == b'i' {
+            p.types |= 1 << 12
+        }
+    } else if let Some(op) = url.rsplit('/').next().and_then(|x| x.split("__").nth(1)) {
+        (p.arith, p.mode) = arithmetic(op);
+    }
     p.ops = page_bits(&path, OPERATORS);
     p.tags = page_bits(&path, EXTRAS);
     p
@@ -451,7 +484,7 @@ impl Specialist {
             weights,
         })
     }
-    pub fn bonuses(&self, s: &str, hits: &[(usize, f64)]) -> Vec<(usize, f64)> {
+    pub fn bonuses(&self, enhanced: bool, s: &str, hits: &[(usize, f64)]) -> Vec<(usize, f64)> {
         if self.pages.is_empty() {
             return vec![];
         }
@@ -462,13 +495,14 @@ impl Specialist {
                 if p.domain == 0 {
                     return None;
                 }
-                let score = dot(features(q, p), self.weights[usize::from(p.domain - 1)]);
+                let score = dot(features(q, p), self.weights[usize::from(p.domain - 1)])
+                    + if enhanced { extra(q, p) } else { 0. };
                 Some((i, score.clamp(-0.12, 0.14)))
             })
             .collect()
     }
 }
-pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
+pub fn train(scale: f64, paths: Vec<std::path::PathBuf>) -> super::Result<()> {
     use serde_json::Value;
     if paths.is_empty() || !paths.len().is_multiple_of(2) {
         return Err("expected LABELS TRACE pairs".into());
@@ -522,6 +556,9 @@ pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
         return Err("missing domain pairs".into());
     }
     eprintln!("eligible {eligible:?}; pair updates {counts:?}");
+    for w in weights.iter_mut().flatten() {
+        *w *= scale;
+    }
     println!("{}", serde_json::to_string(&weights)?);
     Ok(())
 }
@@ -558,4 +595,106 @@ fn distinguishes_masks_constants_and_reverse_ops() {
     let a = page("https://numpy.org/numpy.ndarray.__rsub__.html");
     let b = page("https://numpy.org/numpy.ndarray.__sub__.html");
     assert!(features(q, a)[3] > features(q, b)[3]);
+}
+
+const ARITH: &[(&str, &str)] = &[
+    ("加算|足し|足す|和を", "add"),
+    ("減算|引き算|差し引|引く|引いて", "sub"),
+    ("乗算|掛け|かけ算", "mul"),
+    ("割り算|除算|割って|割る", "truediv"),
+    ("切り捨て除算|整数除算|商", "floordiv"),
+    ("余り|剰余", "mod"),
+    ("累乗|べき乗", "pow"),
+    ("左シフト|左にずら", "lshift"),
+    ("右シフト|右にずら", "rshift"),
+    ("排他的論理和|排他論理和", "xor"),
+    ("論理積", "and"),
+    ("論理和", "or"),
+    ("行列積", "matmul"),
+];
+const TYPES: &[(&str, &str)] = &[
+    ("定数|最大値|最小値", "constant"),
+    ("最大値|上限値", "max"),
+    ("最小値|下限値", "min"),
+    ("トレイト|共通の振る舞い", "trait"),
+    ("構造体", "struct"),
+    ("列挙型", "enum"),
+    ("型別名|別名", "type"),
+    ("マスク", "mask"),
+    ("ベクトル|レーン|並列演算", "simd"),
+    ("単精度", "f32"),
+    ("倍精度", "f64"),
+    ("符号なし", "unsigned"),
+    ("符号付き", "signed"),
+];
+fn arithmetic(name: &str) -> (u64, u8) {
+    for (i, (_, op)) in ARITH.iter().enumerate() {
+        if let Some(prefix) = name.strip_suffix(op) {
+            let mode = match prefix {
+                "" => 1,
+                "r" => 2,
+                "i" => 3,
+                _ => continue,
+            };
+            return (1 << i, mode);
+        }
+    }
+    (0, 0)
+}
+fn extra(q: Signature, p: Signature) -> f64 {
+    if p.domain == 2 && p.arith != 0 && q.arith != 0 {
+        if q.arith & p.arith == 0 {
+            return -0.025;
+        }
+        return if q.mode == p.mode {
+            0.082
+        } else if q.mode == 1 {
+            0.008
+        } else {
+            -0.035
+        };
+    }
+    if p.domain != 1 {
+        return 0.;
+    }
+    let mut d = 0.035 * f64::from((q.types & p.types).count_ones().min(3));
+    if q.types & 1 != 0 && p.types & 1 == 0 && p.lanes > 0 {
+        d -= 0.045
+    }
+    if q.width > 0 && p.width > 0 {
+        d += if q.width == p.width { 0.028 } else { -0.055 };
+        if q.kind != 0 && p.kind != b'm' && p.kind != q.kind {
+            d -= 0.045
+        }
+    }
+    if q.lanes > 0 && p.lanes > 0 {
+        d += if q.lanes == p.lanes { 0.04 } else { -0.045 }
+    }
+    d
+}
+#[test]
+fn separate_operator_directions() {
+    for (s, op) in [
+        ("配列に加算", "add"),
+        ("右辺として加算", "radd"),
+        ("加算して上書き", "iadd"),
+    ] {
+        let q = query(s);
+        for name in ["add", "radd", "iadd"] {
+            let p = page(&format!("https://numpy.org/numpy.ndarray.__{name}__.html"));
+            assert_eq!(extra(q, p) > 0.05, op == name);
+        }
+    }
+    assert_eq!(arithmetic("rshift").1, 1);
+    assert_eq!(arithmetic("rrshift").1, 2);
+    let q = query("符号なし八ビット整数の最大値を定数で取得");
+    assert!(
+        extra(
+            q,
+            page("https://doc.rust-lang.org/std/u8/constant.MAX.html")
+        ) > extra(
+            q,
+            page("https://doc.rust-lang.org/std/i8/constant.MIN.html")
+        )
+    );
 }
