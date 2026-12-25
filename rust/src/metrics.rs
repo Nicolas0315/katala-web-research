@@ -153,3 +153,23 @@ fn first_matching_rank_handles_multiple_answers() {
         json!({"id":"one","candidate":2,"shortlist":null,"final":1})
     );
 }
+
+pub fn compare(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    if paths.len() < 3 || paths.len().is_multiple_of(2) {
+        return Err("compare-traces LABELS TRACE PROFILE ...".into());
+    }
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(&paths[0])?)?;
+    let mut reports = Vec::new();
+    for pair in paths[1..].chunks_exact(2) {
+        let rows: Vec<Row> = serde_json::from_reader(std::fs::File::open(&pair[0])?)?;
+        let profile: Value = serde_json::from_reader(std::fs::File::open(&pair[1])?)?;
+        if profile["calls"] != rows.len() || profile["sampled_peak_kib"].as_u64().is_none() {
+            return Err("profile mismatch".into());
+        }
+        let mut report = evaluate(&labels, &rows)?;
+        report["profile"] = profile;
+        reports.push(report);
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &reports)?;
+    Ok(())
+}
