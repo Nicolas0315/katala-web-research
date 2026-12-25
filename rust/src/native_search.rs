@@ -283,14 +283,7 @@ impl Index {
                 *s += 0.0003 * support[*id].min(90.);
             }
             hits.sort_by(order);
-            let gap = hits.first().zip(hits.get(1)).map_or(1., |(a, b)| a.1 - b.1);
-            hits.truncate(if gap > 0.08 {
-                5
-            } else if gap < 0.015 {
-                9
-            } else {
-                7
-            });
+            hits.truncate(rerank_budget(&hits));
         }
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
@@ -417,4 +410,38 @@ fn independent_channels_rescue_candidates() {
     for id in [0, 41, 70, 71, 72] {
         assert!(result.iter().any(|p| p.0 == id));
     }
+}
+
+#[cfg(feature = "neural")]
+fn rerank_budget(hits: &[(usize, f64)]) -> usize {
+    // Preserve the fifth-place tie group even when the winner is clear.
+    if hits.len() <= 5 {
+        return hits.len();
+    }
+    let lead = hits[0].1 - hits[1].1;
+    let boundary = hits[4].1;
+    let close = hits
+        .iter()
+        .skip(5)
+        .take(7)
+        .take_while(|x| boundary - x.1 <= 0.009)
+        .count();
+    let floor = if lead > 0.08 {
+        5
+    } else if lead < 0.015 {
+        8
+    } else {
+        6
+    };
+    (5 + close).max(floor).min(hits.len())
+}
+#[cfg(all(test, feature = "neural"))]
+#[test]
+fn bounded_fifth_place_ties() {
+    let mut h = vec![(0, 0.4); 64];
+    h[0].1 = 1.;
+    assert_eq!(rerank_budget(&h), 12);
+    h[5..].fill((0, 0.1));
+    assert_eq!(rerank_budget(&h), 5);
+    assert_eq!(rerank_budget(&[]), 0);
 }

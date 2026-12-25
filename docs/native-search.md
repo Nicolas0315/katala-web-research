@@ -71,3 +71,9 @@ With the neural build and both model directories installed, run
 Hybrid adds E5 retrieval to Ruri. The cross-encoder also compares leading passages for a small subset. Extra computation can increase latency.
 
 One stdio client can multiplex four requests with distinct JSON-RPC IDs. Match responses by ID because completion order varies. Four workers share one read-only index and a queue of eight pending requests. Restart after changes to the snapshot or models. Size or modification time changes cause search errors until restart. Same-size changes preserving timestamps may go undetected. Use immutable files. Set KWR_SHARED=1 with native_trace to exercise this configuration. Unset it for four independent processes.
+
+## Conditional ranking and trace diagnostics
+
+A match on an object together with an operation or constraint receives an extra soft score. This includes array axes, missing values, backup and restoration. Neural reranking uses the first two scores to set a floor of 5, 6 or 8 entries. Candidates within 0.009 of fifth place can expand the batch up to 12 entries, even for a clear winner.
+
+The score-trace JSON includes ranks in label order. Each entry records the first matching candidate, shortlist and final rank (one-based, null if absent or unaudited). Fragment variants are treated as the same page. Use the aggregate shortlist field to check whether that stage was audited.

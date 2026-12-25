@@ -30,6 +30,7 @@ fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
     }
     let mut ms = Vec::new();
     let mut topics = std::collections::BTreeMap::<String, [usize; 5]>::new();
+    let mut ranks = Vec::new();
     let mut counts = [0; 4];
     let audited = rows[0].shortlist.is_some();
     for (i, r) in rows.iter().enumerate() {
@@ -53,6 +54,12 @@ fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
         }
         ms.push(r.ms);
         if i < n {
+            let rank = |list: &[String]| {
+                list.iter()
+                    .position(|u| l.gold.iter().any(|g| canonical(g) == canonical(u)))
+                    .map(|i| i + 1)
+            };
+            ranks.push(json!({"id":l.id,"candidate":rank(&r.candidates),"shortlist":r.shortlist.as_deref().and_then(rank),"final":rank(&r.urls)}));
             let topic = topics.entry(l.topic.clone()).or_default();
             topic[0] += 1;
             for (idx, (count, list)) in counts
@@ -78,7 +85,7 @@ fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
     ms.sort_by(f64::total_cmp);
     let len = ms.len();
     Ok(
-        json!({"topics":topics,"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
+        json!({"ranks":ranks,"topics":topics,"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
     )
 }
 pub fn run(labels: &std::path::Path, trace: &std::path::Path) -> Result<()> {
@@ -107,4 +114,25 @@ fn detects_lost_candidate_and_bad_trace() {
     assert_eq!(v["shortlist"], 0);
     rs[0].urls.push("b".into());
     assert!(evaluate(&ls, &rs).is_err());
+}
+
+#[test]
+fn first_matching_rank_handles_multiple_answers() {
+    let l = Label {
+        id: "one".into(),
+        topic: "test".into(),
+        gold: vec!["a".into(), "b#part".into()],
+    };
+    let r = Row {
+        id: "one".into(),
+        ms: 1.,
+        urls: vec!["b".into()],
+        candidates: vec!["c".into(), "b".into()],
+        shortlist: None,
+    };
+    let v = evaluate(&[l], &[r]).unwrap();
+    assert_eq!(
+        v["ranks"][0],
+        json!({"id":"one","candidate":2,"shortlist":null,"final":1})
+    );
 }
