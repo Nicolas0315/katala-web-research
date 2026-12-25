@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    passage_rescue: bool,
     body: Option<(body::Model, Vec<body::Passage>)>,
     intent: Option<intent::Model>,
     ranker: Option<learn::Ranker>,
@@ -200,6 +201,7 @@ impl Index {
                 .iter()
                 .map(|(_, t, b)| body::Passage::new(t, b))
                 .collect();
+            idx.passage_rescue = std::env::var("KWR_PASSAGE_RESCUE").as_deref() == Ok("1");
             idx.body = Some((model, passages));
         }
         Ok(idx)
@@ -303,6 +305,7 @@ impl Index {
         }
         // Let learned passage evidence rescue a few pages just outside the cutoff.
         if let Some((model, docs)) = &self.body
+            && self.passage_rescue
             && hits.len() == 64
         {
             let selected = hits.iter().map(|h| h.0).collect::<HashSet<_>>();
@@ -594,5 +597,32 @@ pub fn audit(path: &Path) -> Result<()> {
         "{}",
         json!({"columns":["pages","short_under_140"],"hosts":counts})
     );
+    Ok(())
+}
+
+#[test]
+fn passage_rescue_requires_opt_in() -> Result<()> {
+    let mut index = Index::default();
+    for id in 0..80 {
+        let (title, content) = if id < 64 {
+            ("alpha", "other")
+        } else {
+            ("other", "alpha")
+        };
+        index.add(
+            json!({"url":format!("https://example.org/{id}"),"title":title,"content":content}),
+        )?;
+    }
+    let model = serde_json::from_value(json!({"weights":[0,0,100,0,0]}))?;
+    let passages = index
+        .docs
+        .iter()
+        .map(|(_, t, b)| body::Passage::new(t, b))
+        .collect();
+    index.body = Some((model, passages));
+    let query = json!("alpha");
+    assert_eq!(index.search(&query)?["results"][0]["title"], "alpha");
+    index.passage_rescue = true;
+    assert_eq!(index.search(&query)?["results"][0]["title"], "other");
     Ok(())
 }
