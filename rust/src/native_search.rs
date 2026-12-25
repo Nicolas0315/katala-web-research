@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    specialist: technical::Specialist,
     tech: technical::Tags,
     python: python_pages::Pages,
     contracts: contracts::Sparse,
@@ -296,6 +297,9 @@ impl Index {
         }
         if let Some(path) = std::env::var_os("KWR_PYTHON_PAGES") {
             idx.python = python_pages::Pages::load(path.into(), &idx.docs)?;
+        }
+        if let Some(path) = std::env::var_os("KWR_RANK25") {
+            idx.specialist = technical::Specialist::load(path.into(), &idx.docs)?;
         }
         if std::env::var("KWR_TECH").as_deref() == Ok("1") {
             idx.tech = technical::Tags::new(&idx.docs);
@@ -608,6 +612,17 @@ impl Index {
             retain_evidence(&mut hits, 64, &preferred);
         }
         self.tech.apply(&goal, &mut hits);
+        let bonuses = self.specialist.bonuses(&goal, &hits);
+        let adjust = |hits: &mut [(usize, f64)], scale: f64| {
+            if !bonuses.is_empty() {
+                for (id, s) in hits {
+                    if let Some((_, b)) = bonuses.iter().find(|(i, _)| i == id) {
+                        *s += scale * b;
+                    }
+                }
+            }
+        };
+        adjust(&mut hits, 0.7);
         let precise = std::env::var("KWR_RANK24").as_deref() == Ok("1");
         if precise {
             technical::refine(&goal, &self.docs, &mut hits, 0.7);
@@ -805,6 +820,10 @@ impl Index {
         }
         if precise {
             technical::refine(&goal, &self.docs, &mut hits, 1.0);
+            hits.sort_by(order);
+        }
+        if !bonuses.is_empty() {
+            adjust(&mut hits, 1.);
             hits.sort_by(order);
         }
         if protected.len() >= 3 {
