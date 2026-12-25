@@ -12,6 +12,12 @@ class ParserTests(unittest.TestCase):
         url = "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa"
         self.assertEqual(normalize_url(url), "https://example.com/a")
 
+    def test_heading_boundaries_separate_adjacent_text(self):
+        for level in range(1, 7):
+            parser = SimpleHTMLTextExtractor()
+            parser.feed(f"Before<h{level}>Title</h{level}>After")
+            self.assertEqual(parser.content, "Before\nTitle\nAfter")
+
     def test_extracts_basic_html_text(self):
         parser = SimpleHTMLTextExtractor()
         parser.feed("<html><head><title>T</title><script>x</script></head><body><h1>A</h1><p>B</p></body></html>")

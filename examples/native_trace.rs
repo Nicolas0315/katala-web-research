@@ -1,0 +1,182 @@
+//! Record four synchronized streams against an explicitly selected local MCP executable.
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::Barrier,
+    time::Instant,
+};
+type Result<T> = std::io::Result<T>;
+fn bad() -> std::io::Error {
+    std::io::Error::other("invalid native search trace")
+}
+struct Client(Child, BufReader<ChildStdout>);
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+impl Client {
+    fn call(&mut self, q: &Value) -> Result<Value> {
+        let input = self.0.stdin.as_mut().ok_or_else(bad)?;
+        let mut line = String::new();
+        let start = Instant::now();
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"katala_search","arguments":{"query":q["query"].as_str().ok_or_else(bad)?}}})
+        )?;
+        input.flush()?;
+        self.1.read_line(&mut line)?;
+        let msg: Value = serde_json::from_str(&line)?;
+        Self::parse(q, msg, start)
+    }
+    fn parse(q: &Value, msg: Value, start: Instant) -> Result<Value> {
+        let r: Value = serde_json::from_str(
+            msg["result"]["content"][0]["text"]
+                .as_str()
+                .ok_or_else(bad)?,
+        )?;
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        if r["external_attempted"] != false || r["warnings"] != json!([]) {
+            return Err(bad());
+        }
+        let urls = r["results"]
+            .as_array()
+            .ok_or_else(bad)?
+            .iter()
+            .map(|x| x["url"].clone())
+            .collect::<Vec<_>>();
+        Ok(
+            json!({"secondary_e5":r["secondary_e5"],"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
+        )
+    }
+}
+fn main() -> Result<()> {
+    let a = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if a.len() != 8 {
+        return Err(std::io::Error::other(
+            "BIN INDEX MODELS CACHE INTENT WARMUP LABELS ROUNDS",
+        ));
+    }
+    let warm: Vec<Value> = serde_json::from_reader(File::open(&a[5])?)?;
+    let labels: Vec<Value> = serde_json::from_reader(File::open(&a[6])?)?;
+    let rounds = a[7]
+        .to_str()
+        .and_then(|x| x.parse::<usize>().ok())
+        .filter(|n| (1..=100).contains(n))
+        .ok_or_else(bad)?;
+    let total = labels.len() * rounds;
+    if total == 0 || !total.is_multiple_of(4) {
+        return Err(bad());
+    }
+    let shared = std::env::var_os("KWR_SHARED").is_some();
+    let mut clients = Vec::new();
+    for _ in 0..if shared { 1 } else { 4 } {
+        let mut child = Command::new(&a[0])
+            .arg(if shared { "native-shared" } else { "native" })
+            .args(&a[1..4])
+            .env_clear()
+            .envs(std::env::var_os("KWR_BODY_MODEL").map(|p| ("KWR_BODY_MODEL", p)))
+            .envs(std::env::var_os("KWR_ENCODER").map(|p| ("KWR_ENCODER", p)))
+            .envs(std::env::var_os("KWR_RANKER").map(|p| ("KWR_RANKER", p)))
+            .env("KWR_INTENT_MODEL", &a[4])
+            .env("KWR_AUDIT", "1")
+            .env("RAYON_NUM_THREADS", if shared { "8" } else { "2" })
+            .env("PATH", "/nonexistent")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let reader = BufReader::new(child.stdout.take().ok_or_else(bad)?);
+        clients.push(Client(child, reader));
+    }
+    for c in &mut clients {
+        c.call(warm.first().ok_or_else(bad)?)?;
+    }
+    let mut rows = Vec::new();
+    for start in (0..total).step_by(4) {
+        if shared {
+            let c = &mut clients[0];
+            let input = c.0.stdin.as_mut().ok_or_else(bad)?;
+            let begin = Instant::now();
+            for i in 0..4 {
+                let q = &labels[(start + i) % labels.len()];
+                writeln!(
+                    input,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":start+i,"method":"tools/call","params":{"name":"katala_search","arguments":{"query":q["query"].as_str().ok_or_else(bad)?}}})
+                )?;
+            }
+            input.flush()?;
+            let mut group = [None, None, None, None];
+            for _ in 0..4 {
+                let mut line = String::new();
+                c.1.read_line(&mut line)?;
+                let m: Value = serde_json::from_str(&line)?;
+                let id = usize::try_from(m["id"].as_u64().ok_or_else(bad)?).map_err(|_| bad())?;
+                let slot = group
+                    .get_mut(id.checked_sub(start).ok_or_else(bad)?)
+                    .ok_or_else(bad)?;
+                if slot.is_some() {
+                    return Err(bad());
+                }
+                *slot = Some(Client::parse(&labels[id % labels.len()], m, begin)?);
+            }
+            rows.extend(group.into_iter().flatten());
+            continue;
+        }
+        let barrier = &Barrier::new(4);
+        std::thread::scope(|scope| -> Result<()> {
+            let batch = clients
+                .iter_mut()
+                .enumerate()
+                .map(|(i, c)| {
+                    let q = &labels[(start + i) % labels.len()];
+                    scope.spawn(move || {
+                        barrier.wait();
+                        c.call(q)
+                    })
+                })
+                .collect::<Vec<_>>();
+            for task in batch {
+                rows.push(task.join().map_err(|_| bad())??);
+            }
+            Ok(())
+        })?;
+    }
+    if std::env::var_os("KWR_PROFILE").is_some() {
+        let mut total = 0u64;
+        for c in &clients {
+            let out = Command::new("/bin/ps")
+                .args(["-o", "rss=", "-p", &c.0.id().to_string()])
+                .output()?;
+            if !out.status.success() {
+                return Err(bad());
+            }
+            total += String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| bad())?;
+        }
+        let used = secondary_calls(&rows);
+        eprintln!(
+            "{}",
+            json!({"final_rss_kib":total,"secondary_calls":used,"calls":rows.len()})
+        );
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}
+
+fn secondary_calls(rows: &[Value]) -> Option<usize> {
+    rows.iter()
+        .map(|r| r["secondary_e5"].as_bool().map(usize::from))
+        .sum()
+}
+#[test]
+fn unknown_is_not_zero() {
+    assert_eq!(secondary_calls(&[json!({})]), None);
+    assert_eq!(secondary_calls(&[json!({"secondary_e5":false})]), Some(0));
+}

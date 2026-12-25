@@ -1,0 +1,571 @@
+//! Offline retrieval over local Katala records and RustCrawl output.
+use super::*;
+use std::{collections::HashMap, fs::File, io::Read, path::Path};
+
+#[derive(Default)]
+pub struct Index {
+    body: Option<(body::Model, Vec<body::Passage>)>,
+    intent: Option<intent::Model>,
+    ranker: Option<learn::Ranker>,
+    paths: HashMap<String, Vec<usize>>,
+    goals: Vec<intent::Goal>,
+    hosts: Vec<String>,
+    views: Vec<String>,
+    #[cfg(feature = "neural")]
+    models: Option<neural::Models>,
+    docs: Vec<(String, String, String)>,
+    postings: HashMap<String, Vec<(usize, f64)>>,
+    seen: HashSet<String>,
+}
+pub fn tokens(s: &str) -> Vec<String> {
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("[a-z0-9_]+|[一-龥々ァ-ヶーぁ-ん]+").unwrap());
+    let mut out = Vec::new();
+    for word in TOKEN.find_iter(&s.to_lowercase()) {
+        let w = word.as_str();
+        if w.is_ascii() {
+            out.push(w.to_owned());
+            continue;
+        }
+        let c: Vec<_> = w.chars().collect();
+        for n in 2..=3 {
+            for piece in c.windows(n) {
+                out.push(piece.iter().collect())
+            }
+        }
+    }
+    out
+}
+impl Index {
+    fn add(&mut self, row: Value) -> Result<()> {
+        if matches!(
+            row["outcome"].as_str(),
+            Some("error" | "duplicate" | "summary")
+        ) || row["ok"] == false
+        {
+            return Ok(());
+        }
+        let d = row.get("doc").unwrap_or(&row);
+        let meta = &d["meta"];
+        if meta["noindex"] == true
+            || meta["status"]
+                .as_u64()
+                .is_some_and(|n| !(200..300).contains(&n))
+        {
+            return Ok(());
+        }
+        let url = d["url"].as_str().ok_or("missing URL")?;
+        let parsed = url::Url::parse(url)?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
+            return Err("expected public-format HTTP(S) URL".into());
+        }
+        let title = d["title"]
+            .as_str()
+            .or_else(|| meta["title"].as_str())
+            .unwrap_or(url);
+        let body = d["content"]
+            .as_str()
+            .or_else(|| d["summary"].as_str())
+            .ok_or("missing content")?;
+        if !self.seen.insert(url.to_owned()) {
+            return Ok(());
+        }
+        self.hosts
+            .push(parsed.host_str().unwrap_or_default().into());
+        let id = self.docs.len();
+        let mut weights: HashMap<String, f64> = HashMap::new();
+        let mut field = |s: &str, weight: f64| {
+            let words = tokens(s);
+            let mut counts = HashMap::new();
+            for word in &words {
+                *counts.entry(word).or_insert(0.) += 1.;
+            }
+            for (word, n) in counts {
+                *weights.entry(word.clone()).or_default() +=
+                    weight * 2.2 * n / (n + 0.5 + 0.7 * words.len() as f64 / 160.);
+            }
+        };
+        field(title, 2.);
+        field(parsed.path(), 0.5);
+        field(body, 1.);
+        if matches!(parsed.host_str(), Some("www.postgresql.jp" | "numpy.org")) {
+            let terms = parsed
+                .path()
+                .split(['/', '.', '-', '_'])
+                .filter(|s| s.len() > 2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            field(&terms, 1.8);
+            field(
+                &body
+                    .lines()
+                    .filter(|l| {
+                        l.contains("Parameters")
+                            || l.contains("Returns")
+                            || l.contains("構文")
+                            || l.contains("概要")
+                    })
+                    .take(6)
+                    .map(|l| l.chars().take(160).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                1.4,
+            );
+        }
+        if matches!(
+            parsed.host_str(),
+            Some("numpy.org" | "doc.rust-lang.org" | "docs.rs")
+        ) {
+            let contract = signature(body);
+            if !contract.is_empty() {
+                field(&contract, 1.5);
+            }
+        }
+        if let Some(goals) = d["intents"].as_array() {
+            field(
+                &goals
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                3.,
+            );
+        }
+        for (k, v) in weights {
+            self.postings.entry(k).or_default().push((id, v));
+        }
+        let goals = d["intents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.views.push(format!(
+            "検索文書: {goals} {title} {}",
+            body.chars().take(150).collect::<String>()
+        ));
+        self.goals.push(intent::Goal::parse(&self.views[id]));
+        self.docs
+            .push((url.into(), title.into(), body.chars().take(360).collect()));
+        Ok(())
+    }
+    pub fn load(path: &Path) -> Result<Self> {
+        let mut idx = Self::default();
+        if path.extension().is_some_and(|v| v == "db" || v == "sqlite") {
+            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let mut stmt = db.prepare("SELECT url,title,content FROM pages ORDER BY rowid")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                idx.add(json!({"url":row.get::<_,String>(0)?,"title":row.get::<_,String>(1)?,"content":row.get::<_,String>(2)?}))?;
+            }
+        } else {
+            let mut file = BufReader::new(File::open(path)?);
+            loop {
+                let mut line = String::new();
+                let n = file.by_ref().take(8_388_609).read_line(&mut line)?;
+                if n == 0 {
+                    break;
+                }
+                if n > 8_388_608 {
+                    return Err("record exceeds 8 MiB".into());
+                }
+                if !line.trim().is_empty() {
+                    idx.add(serde_json::from_str(&line)?)?;
+                }
+            }
+        }
+        if idx.docs.is_empty() {
+            return Err("empty document index".into());
+        }
+        if let Some(path) = std::env::var_os("KWR_INTENT_MODEL") {
+            idx.intent = Some(serde_json::from_reader(File::open(path)?)?);
+        }
+        if let Some(path) = std::env::var_os("KWR_RANKER") {
+            idx.ranker = Some(serde_json::from_reader(File::open(path)?)?);
+            for (i, (url, _, _)) in idx.docs.iter().enumerate() {
+                for w in learn::concepts(url) {
+                    idx.paths.entry(w).or_default().push(i);
+                }
+            }
+        }
+        if let Some(path) = std::env::var_os("KWR_BODY_MODEL") {
+            let model = serde_json::from_reader(File::open(path)?)?;
+            let passages = idx
+                .docs
+                .iter()
+                .map(|(_, t, b)| body::Passage::new(t, b))
+                .collect();
+            idx.body = Some((model, passages));
+        }
+        Ok(idx)
+    }
+    #[cfg(feature = "neural")]
+    pub fn neural(mut self, dir: &Path, cache: &Path) -> Result<Self> {
+        self.models = Some(neural::Models::load(dir, cache, &self.views)?);
+        Ok(self)
+    }
+    pub fn search(&self, q: &Value) -> Result<Value> {
+        let raw = q.as_str().unwrap_or_default().trim();
+        if raw.is_empty() || raw.chars().count() > 500 {
+            return Ok(Value::Null);
+        }
+        if positive(raw).trim().is_empty() {
+            return Ok(
+                json!({"queries":[raw],"results":[],"external_attempted":false,"warnings":[],"candidates":[],"shortlist":[],"evidence":"missing","evidence_policy":{"allow_claim":false,"next":"abstain"}}),
+            );
+        }
+        let mut score = vec![0.; self.docs.len()];
+        let goal = positive(raw);
+        let mut keys = tokens(&goal);
+        keys.sort();
+        keys.dedup();
+        let mut lexical_keys = keys.clone();
+        lexical_keys.extend(expand_terms(&goal));
+        lexical_keys.sort();
+        lexical_keys.dedup();
+        for key in &lexical_keys {
+            if let Some(list) = self.postings.get(key) {
+                let idf = ((self.docs.len() as f64 + 1.) / (list.len() as f64 + 0.5)).ln();
+                for &(i, w) in list {
+                    score[i] += w * idf;
+                }
+            }
+        }
+        #[cfg(feature = "neural")]
+        let signals = if let Some(model) = &self.models {
+            let lexical = score.clone();
+            let dense = model.score(&goal, &mut score)?;
+            Some((lexical, dense, score.clone()))
+        } else {
+            None
+        };
+        if let Some((domain, margin)) = self.intent.as_ref().and_then(|m| m.predict(&keys)) {
+            for (s, h) in score.iter_mut().zip(&self.hosts) {
+                if *s > 0. && h == domain {
+                    *s += 0.04 * margin
+                }
+            }
+        }
+        let intent = intent::Goal::parse(&goal);
+        for (s, doc) in score.iter_mut().zip(&self.goals) {
+            if *s > 0. {
+                *s += intent.affinity(*doc);
+            }
+        }
+        if let Some(r) = &self.ranker {
+            r.apply(&keys, &self.paths, &mut score);
+        }
+        #[cfg(feature = "neural")]
+        let used_e5 = signals
+            .as_ref()
+            .is_some_and(|(_, (_, aux), _)| !aux.is_empty());
+        #[cfg(feature = "neural")]
+        let intent_channel = signals.as_ref().map(|(_, _, base)| {
+            score
+                .iter()
+                .zip(base)
+                .map(|(s, b)| s - b)
+                .collect::<Vec<f64>>()
+        });
+        let mut hits: Vec<_> = score
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, s)| *s > 0.)
+            .collect();
+        let order = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        if hits.len() > 64 {
+            hits.select_nth_unstable_by(64, order);
+            hits.truncate(64)
+        }
+        hits.sort_by(order);
+        #[cfg(feature = "neural")]
+        if let Some(((lexical, (dense, aux), _), bias)) = signals.zip(intent_channel) {
+            let intent_scores: Vec<f64> = bias
+                .iter()
+                .zip(&lexical)
+                .map(|(b, l)| if *b > 0. { b + 0.0001 * l } else { 0. })
+                .collect();
+            hits = if aux.is_empty() {
+                fuse(&hits, &score, [&dense, &lexical, &intent_scores])
+            } else {
+                fuse(&hits, &score, [&aux, &dense, &lexical, &intent_scores])
+            };
+        }
+        let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
+        if let Some((model, docs)) = &self.body {
+            for (id, s) in &mut hits {
+                *s += 0.065 * model.predict(&docs[*id], &keys, intent);
+            }
+            hits.sort_by(order);
+        }
+        #[cfg(feature = "neural")]
+        if self.models.is_some() {
+            // Let strong multi-term matches compete before the expensive rerank.
+            let mut support = vec![0.; self.docs.len()];
+            for k in &keys {
+                if let Some(list) = self
+                    .postings
+                    .get(k)
+                    .filter(|l| l.len() < self.docs.len() / 20)
+                {
+                    let weight = ((self.docs.len() + 1) as f64 / (list.len() + 1) as f64).ln();
+                    for &(id, _) in list {
+                        support[id] += weight;
+                    }
+                }
+            }
+            for (id, s) in &mut hits {
+                *s += 0.0003 * support[*id].min(90.);
+            }
+            hits.sort_by(order);
+            hits.truncate(rerank_budget(&hits));
+        }
+        let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
+        #[cfg(feature = "neural")]
+        if let Some(model) = &self.models {
+            model.refine(&goal, &self.views, &self.docs, &mut hits)?;
+            hits.sort_by(order);
+        }
+        hits.truncate(5);
+        let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
+ use sha2::{Sha256,Digest};
+ let (url,title,snippet)=&self.docs[id];
+ let digest=format!("{:x}",Sha256::digest(snippet.as_bytes()));
+ json!({"url":url,"title":title,"snippet":snippet,"rank":rank+1,"score":s,"source":"native-local","metadata":{"snippet_sha256":digest,"verified":false}})
+ }).collect();
+        let mut response =
+            json!({"queries":[raw],"results":results,"external_attempted":false,"warnings":[]});
+        response["evidence"] = json!(if hits.is_empty() {
+            "missing"
+        } else {
+            "candidates_only"
+        });
+        let supported = hits.first().is_some_and(|&(i, _)| {
+            let excerpt = tokens(&self.docs[i].2);
+            keys.iter().filter(|k| excerpt.contains(k)).take(2).count() >= 2
+        });
+        response["evidence_policy"] = json!({"allow_claim":false,"next":if hits.is_empty(){"abstain"}else if supported{"verify_source"}else{"seek_more_evidence"}});
+        if std::env::var_os("KWR_AUDIT").is_some() {
+            response["shortlist"] = json!(shortlist);
+            #[cfg(feature = "neural")]
+            {
+                response["secondary_e5"] = json!(used_e5);
+            }
+            response["candidates"] = json!(candidates);
+        }
+        Ok(response)
+    }
+}
+#[test]
+fn crawl_records() {
+    let mut index = Index::default();
+    for line in [
+        r#"{"outcome":"summary"}"#,
+        r#"{"outcome":"duplicate"}"#,
+        r#"{"outcome":"error"}"#,
+        r#"{"doc":{"meta":{"noindex":true}}}"#,
+        r#"{"doc":{"meta":{"status":404}}}"#,
+    ] {
+        index.add(serde_json::from_str(line).unwrap()).unwrap();
+    }
+    let d = json!({"outcome":"ok","doc":{"url":"https://example.org/a","content":"所有権を移動","meta":{"status":200,"title":"例"}}});
+    index.add(d.clone()).unwrap();
+    index.add(d).unwrap();
+    assert_eq!(index.docs.len(), 1);
+    assert_eq!(
+        index.search(&json!("所有権")).unwrap()["results"][0]["title"],
+        "例"
+    );
+    assert!(index.search(&json!(" ")).unwrap().is_null());
+}
+
+#[test]
+fn evidence_is_not_automatic_verification() -> Result<()> {
+    let mut idx = Index::default();
+    idx.add(json!({"url":"https://example.org","title":"圧縮","content":"画像を保存"}))?;
+    for (query, next) in [
+        ("画像を保存", "verify_source"),
+        ("圧縮", "seek_more_evidence"),
+        ("削除しない", "abstain"),
+        ("無関係", "abstain"),
+    ] {
+        let res = idx.search(&json!(query))?;
+        assert_eq!(res["evidence_policy"]["next"], next);
+        assert_eq!(res["evidence_policy"]["allow_claim"], false);
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "neural"))]
+fn fuse<const N: usize>(
+    base: &[(usize, f64)],
+    scores: &[f64],
+    channels: [&[f64]; N],
+) -> Vec<(usize, f64)> {
+    let mut out: Vec<_> = base.iter().take(64 - 4 * N).copied().collect();
+    let mut seen: HashSet<_> = out.iter().map(|p| p.0).collect();
+    for channel in channels {
+        let mut ids: Vec<_> = (0..channel.len())
+            .filter(|i| channel[*i] > 0. && scores[*i] > 0.)
+            .collect();
+        let cmp = |i: &usize, j: &usize| {
+            channel[*j]
+                .total_cmp(&channel[*i])
+                .then_with(|| scores[*j].total_cmp(&scores[*i]))
+                .then(i.cmp(j))
+        };
+        if ids.len() > 16 {
+            ids.select_nth_unstable_by(16, cmp);
+            ids.truncate(16);
+        }
+        ids.sort_by(cmp);
+        for i in ids.into_iter().filter(|i| seen.insert(*i)).take(4) {
+            out.push((i, scores[i]));
+        }
+    }
+    for &(i, s) in base {
+        if out.len() == 64 {
+            break;
+        }
+        if seen.insert(i) {
+            out.push((i, s));
+        }
+    }
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+#[test]
+fn independent_channels_rescue_candidates() {
+    let scores: Vec<f64> = (1..=80).rev().map(f64::from).collect();
+    let base: Vec<_> = scores.iter().copied().enumerate().take(64).collect();
+    let mut a = [0.; 80];
+    let mut b = a;
+    let mut c = a;
+    a[70] = 1.;
+    b[71] = 1.;
+    c[72] = 1.;
+    let result = fuse(&base, &scores, [&a, &b, &c]);
+    assert_eq!(result.len(), 64);
+    for id in [0, 41, 70, 71, 72] {
+        assert!(result.iter().any(|p| p.0 == id));
+    }
+}
+
+#[cfg(feature = "neural")]
+fn rerank_budget(hits: &[(usize, f64)]) -> usize {
+    // Preserve the fifth-place tie group even when the winner is clear.
+    if hits.len() <= 5 {
+        return hits.len();
+    }
+    let lead = hits[0].1 - hits[1].1;
+    let boundary = hits[4].1;
+    let close = hits
+        .iter()
+        .skip(5)
+        .take(9)
+        .take_while(|x| boundary - x.1 <= 0.017)
+        .count();
+    let floor = if lead > 0.08 {
+        5
+    } else if lead < 0.015 {
+        8
+    } else {
+        6
+    };
+    (5 + close).max(floor).min(hits.len())
+}
+#[cfg(all(test, feature = "neural"))]
+#[test]
+fn bounded_fifth_place_ties() {
+    let mut h = vec![(0, 0.4); 64];
+    h[0].1 = 1.;
+    assert_eq!(rerank_budget(&h), 14);
+    h[5..].fill((0, 0.1));
+    assert_eq!(rerank_budget(&h), 5);
+    assert_eq!(rerank_budget(&[]), 0);
+}
+
+fn signature(body: &str) -> String {
+    let lower = body
+        .chars()
+        .take(5000)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    ["parameters", "returns", "pub fn ", "->", "引数", "戻り値"]
+        .iter()
+        .filter_map(|k| {
+            lower
+                .split_once(k)
+                .map(|(_, tail)| tail.chars().take(140).collect::<String>())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+#[test]
+fn contract_sections() {
+    let s = signature("intro Parameters axis Returns bool");
+    assert!(s.contains("axis") && s.contains("bool") && !s.contains("intro"));
+    assert!(signature("plain").is_empty());
+}
+
+fn expand_terms(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (jp, en) in [
+        ("配列", "array"),
+        ("次元", "dimension shape"),
+        ("軸", "axis"),
+        ("乱数", "random"),
+        ("分布", "distribution"),
+        ("整数", "integer"),
+        ("浮動小数", "float"),
+        ("欠損", "nan"),
+        ("並べ替", "sort"),
+        ("行列", "matrix"),
+        ("条件", "where"),
+        ("結合", "join"),
+        ("集計", "aggregate"),
+        ("索引", "index"),
+        ("権限", "grant privilege"),
+        ("複製", "replication"),
+        ("復元", "restore"),
+        ("接続", "connection"),
+        ("統計", "statistics"),
+        ("制約", "constraint"),
+        ("文字列", "string"),
+        ("非同期", "async"),
+        ("描画", "render"),
+        ("通知", "event"),
+        ("割り込み", "interrupt"),
+        ("メモリ", "memory"),
+    ] {
+        if q.contains(jp) {
+            out.extend(tokens(en));
+        }
+    }
+    out
+}
+#[test]
+fn bilingual_terms() {
+    assert!(expand_terms("配列の軸").contains(&"axis".to_string()));
+    assert!(expand_terms("ほか").is_empty());
+}
+pub fn audit(path: &Path) -> Result<()> {
+    let idx = Index::load(path)?;
+    let mut counts = std::collections::BTreeMap::new();
+    for (host, (_, _, body)) in idx.hosts.iter().zip(&idx.docs) {
+        let n = counts.entry(host).or_insert([0usize; 2]);
+        n[0] += 1;
+        n[1] += usize::from(body.chars().count() < 140);
+    }
+    println!(
+        "{}",
+        json!({"columns":["pages","short_under_140"],"hosts":counts})
+    );
+    Ok(())
+}
