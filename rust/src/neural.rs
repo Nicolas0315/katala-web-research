@@ -57,7 +57,7 @@ fn batch(
     let mut mask = Vec::new();
     for row in &mut rows {
         mask.extend((0..width).map(|i| u32::from(i < row.len())));
-        row.resize(width, 3);
+        row.resize(width, tok.token_to_id("<pad>").unwrap_or(3));
     }
     Ok((
         Tensor::new(rows, &Device::Cpu)?,
@@ -152,7 +152,21 @@ impl Models {
                 Encoder::Ruri(Box::new(ModernBert::load(vb, &cfg)?)),
             )
         };
-        let reranker = if primary {
+        let reranker = if primary && std::env::var("KWR_XLM").as_deref() == Ok("1") {
+            let dir = dir.join("mmarco-mMiniLMv2-L12-H384-v1");
+            let mut tok =
+                Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
+            tok.with_truncation(Some(tokenizers::TruncationParams {
+                max_length: 32,
+                ..Default::default()
+            }))
+            .map_err(|e| e.to_string())?;
+            let config = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
+            let tensors =
+                candle_core::safetensors::load(dir.join("model.safetensors"), &Device::Cpu)?;
+            let vb = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
+            Some((tok,Classifier::Multilingual(Box::new(candle_transformers::models::xlm_roberta::XLMRobertaForSequenceClassification::new(1,&config,vb)?))))
+        } else if primary {
             let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
             Some((
                 pair,
@@ -317,6 +331,7 @@ impl Models {
                 None => logits[i],
             };
             let scale = guide
+                .filter(|_| !matches!(rank, Classifier::Multilingual(_)))
                 .and_then(|g| g.scales.get(pairwise::family(&sources[*id].0)))
                 .copied()
                 .unwrap_or(1.);
@@ -454,6 +469,9 @@ impl Frozen {
 // Candle's classification wrapper applies softmax over the label axis.
 // A scalar reranker needs its pre-softmax regression score.
 enum Classifier {
+    Multilingual(
+        Box<candle_transformers::models::xlm_roberta::XLMRobertaForSequenceClassification>,
+    ),
     Legacy(Box<Legacy>),
     Scalar(Box<Scalar>),
 }
@@ -476,6 +494,7 @@ impl Classifier {
     fn forward(&self, x: &Tensor, m: &Tensor) -> candle_core::Result<Tensor> {
         use candle_core::IndexOp;
         match self {
+            Self::Multilingual(model) => model.forward(x, m, &x.zeros_like()?),
             Self::Legacy(model) => model.forward(x, m),
             Self::Scalar(model) => model
                 .encoder

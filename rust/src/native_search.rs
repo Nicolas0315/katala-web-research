@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    python: python_pages::Pages,
     contracts: contracts::Sparse,
     top: Option<pairwise::Model>,
     context: Option<context::Context>,
@@ -291,6 +292,9 @@ impl Index {
         }
         if let Some(path) = std::env::var_os("KWR_CONTRACTS") {
             idx.contracts = contracts::load(path.into(), &idx.docs)?;
+        }
+        if let Some(path) = std::env::var_os("KWR_PYTHON_PAGES") {
+            idx.python = python_pages::Pages::load(path.into(), &idx.docs)?;
         }
         Ok(idx)
     }
@@ -582,6 +586,23 @@ impl Index {
             ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.0.cmp(&b.1.0)));
             hits.extend(ranked.into_iter().take(4).map(|x| x.1));
         }
+        let python = self.python.search(&keys);
+        if !python.is_empty() {
+            let mut preferred = vec![];
+            for &(id, evidence, _) in &python {
+                let boost = 0.00055 * evidence.min(80.);
+                if let Some(item) = hits.iter_mut().find(|x| x.0 == id) {
+                    item.1 += boost;
+                } else if preferred.len() < 2 {
+                    hits.push((id, score[id] + boost));
+                }
+                if preferred.len() < 2 {
+                    preferred.push(id);
+                }
+            }
+            hits.sort_by(order);
+            retain_evidence(&mut hits, 64, &preferred);
+        }
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {
             for (id, s) in &mut hits {
@@ -770,7 +791,7 @@ impl Index {
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
  use sha2::{Sha256,Digest};
  let (url,title,lead)=&self.docs[id];
- let snippet=sections.get(&id).map_or(lead.as_str(),|(_,s)|*s);
+ let snippet=python.iter().find(|x|x.0==id).map(|x|x.2).unwrap_or_else(||sections.get(&id).map_or(lead.as_str(),|(_,s)|*s));
  let digest=format!("{:x}",Sha256::digest(snippet.as_bytes()));
  json!({"url":url,"title":title,"snippet":snippet,"rank":rank+1,"score":s,"source":"native-local","metadata":{"snippet_sha256":digest,"verified":false}})
  }).collect();

@@ -315,3 +315,24 @@ Generation is external. After make-labels, seal-labels and blind-queries,
 run audit-blind LABELS PROMPTS to enforce five balanced topics, unique
 HTTPS pages, operation-only filtering and exact blinded input, plus
 check-split for historical exclusion. Do not tune on the final traces.
+
+### P22 optional retrieval and evaluation
+
+Set KWR_PYTHON_PAGES to the local SQLite archive to index Python
+reference text at startup. Only exact URLs in the primary corpus
+participate. Sphinx paragraph markers (including function declarations)
+and bounded chunks provide passage boundaries. Retrieval uses weighted
+title/body postings and keeps the strongest passage per page. Up to two
+pages from that path may displace tail candidates within the 64-page
+budget. Snippets are bounded, and the archive is opened read-only.
+
+KWR_XLM=1 selects the local mmarco-mMiniLMv2-L12-H384-v1 sequence
+classifier under the models directory instead of the Japanese reranker.
+Its logits do not use Japanese calibration. Both switches are off by
+default. The multilingual experiment was substantially slower on CPU.
+
+After check-split and recording two runs per version, use kwr-local
+evaluate-pair LABELS BLIND BASE1 BASE2 TEST1 TEST2 to audit blinded
+prompts, validate repeated rankings, pool response times and check the
+95/85/70 percent and 50 ms targets. It validates recorded data, not the
+concurrency setting. Use the four-stream native trace recorder.

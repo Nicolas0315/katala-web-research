@@ -417,6 +417,10 @@ pub fn audit_blind(paths: Vec<std::path::PathBuf>) -> Result<()> {
     let [labels, prompts] = paths.as_slice() else {
         return Err("audit-blind LABELS PROMPTS".into());
     };
+    println!("{}", validate_input(labels, prompts)?);
+    Ok(())
+}
+fn validate_input(labels: &std::path::Path, prompts: &std::path::Path) -> Result<Value> {
     let rows: Vec<Value> = serde_json::from_reader(std::fs::File::open(labels)?)?;
     let input: Vec<Value> = serde_json::from_reader(std::fs::File::open(prompts)?)?;
     let expected = blind_rows(&rows)?;
@@ -437,9 +441,46 @@ pub fn audit_blind(paths: Vec<std::path::PathBuf>) -> Result<()> {
             return Err("invalid operation or repeated page".into());
         }
     }
-    println!(
-        "{}",
-        json!({"operations":input.len(),"pages":seen.len(),"blind":true})
-    );
+    Ok(json!({"operations":input.len(),"pages":seen.len(),"blind":true}))
+}
+
+fn goals(r: &Value) -> Result<Value> {
+    let n = r["questions"].as_u64().ok_or("questions")?;
+    if n != 100 {
+        return Err("expected 100 distinct questions".into());
+    }
+    let mut checks = json!({});
+    for (k, min) in [("candidate", 95), ("hit5", 85), ("hit1", 70)] {
+        checks[k] = json!(r[k].as_u64().ok_or("missing accuracy")? >= min);
+    }
+    checks["latency"] = json!(r["p50"].as_f64().ok_or("missing latency")? <= 50.);
+    Ok(checks)
+}
+pub fn evaluate_pair(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, blind, a, b, c, d] = paths.as_slice() else {
+        return Err("evaluate-pair LABELS BLIND BASE1 BASE2 TEST1 TEST2".into());
+    };
+    validate_input(labels, blind)?;
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let base = pool_report(&labels, a, b)?;
+    let trial = pool_report(&labels, c, d)?;
+    if base["calls"] != trial["calls"] {
+        return Err("unequal runs".into());
+    }
+    let checks = goals(&trial)?;
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &json!({"baseline":base,"trial":trial,"goals":checks}),
+    )?;
     Ok(())
+}
+#[test]
+fn exact_target_boundaries() {
+    let mut v = json!({"questions":100,"candidate":95,"hit5":85,"hit1":70,"p50":50.});
+    assert_eq!(goals(&v).unwrap()["latency"], true);
+    v["p50"] = json!(50.001);
+    v["candidate"] = json!(94);
+    let x = goals(&v).unwrap();
+    assert_eq!(x["latency"], false);
+    assert_eq!(x["candidate"], false);
 }

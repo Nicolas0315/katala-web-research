@@ -596,6 +596,7 @@ mod native_search;
 mod neural;
 mod pairwise;
 mod projection;
+mod python_pages;
 mod refresh;
 mod sections;
 mod shared;
@@ -657,6 +658,9 @@ fn main() -> Result<()> {
     #[cfg(feature = "neural")]
     if mode == "fit-guide" {
         return guide::fit(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "evaluate-pair" {
+        return metrics::evaluate_pair(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "audit-blind" {
         return metrics::audit_blind(args.map(std::path::PathBuf::from).collect());
