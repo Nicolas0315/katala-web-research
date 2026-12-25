@@ -86,4 +86,12 @@ Run `kwr-local latency-csv labels.json trace.json` to validate the trace and exp
 
 Use `kwr-local audit-index rows.jsonl` for per-host indexed counts and counts of excerpts shorter than 140 characters. This does not measure completeness against a live documentation site. NumPy and PostgreSQL lexical fields now emphasize path components and lines containing parameter, return or syntax headings. Query expansion adds English terms after negative clauses have been removed.
 
-Set KWR_ENCODER=adaptive to load both encoders and run E5 only when the gap between the best two Ruri similarities is below 0.004. This heuristic saves inference work on separated results but still loads both models. Set KWR_PROFILE=1 on native_trace for a final resident-memory sample from /bin/ps and a count of secondary calls on stderr. The sample is in KiB and is not a peak. Older servers without secondary_e5 telemetry cannot report this count.
+Set KWR_ENCODER=adaptive to load and run E5 only when the gap between the best two Ruri similarities is below 0.004. This heuristic saves inference work on separated results but retains E5 after first use. Set KWR_PROFILE=1 on native_trace for a final resident-memory sample from /bin/ps and a count of secondary calls on stderr. The sample is in KiB and is not a peak. Older servers without secondary_e5 telemetry cannot report this count.
+
+## Local contrast training and delayed E5 startup
+
+Use `kwr-local refresh-numpy input.jsonl snapshots rebuilt.jsonl` for flat rows. Store trusted official UTF-8 snapshots as the lowercase SHA-256 of the exact page URL plus .html. Only short NumPy rows with a longer article are updated. Keep a separate destination. This command processes local files and does not fetch URLs.
+
+Run `kwr-local contrast-pairs labels.json trace.json > pairs.json` with historical training data only. Additional label/trace pairs are accepted. Set KWR_CONTRAST to the resulting local file to fit bounded diagonal weights for primary query embeddings at startup. The encoder weights are frozen. Do not publish queries or traces. With KWR_BODY_MODEL configured, set KWR_PASSAGE_RESCUE=1 before loading the index to reconsider four of 64 candidate slots using up to 24 additional pages. This experiment is off by default. Compare ranking quality and latency on the same held-out queries before enabling it.
+
+Adaptive mode now loads E5 once on the first ambiguous request. That request can be slow. Concurrent callers wait for initialization and a load failure requires restart. Keep models and cache paths stable. The score-trace output includes MRR@5 and counts of missing candidates and pre-reranking losses.

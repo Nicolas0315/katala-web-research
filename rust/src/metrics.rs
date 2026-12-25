@@ -81,11 +81,17 @@ fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
             }
         }
     }
+    let mrr = ranks
+        .iter()
+        .filter_map(|r| r["final"].as_u64())
+        .map(|r| 1. / r as f64)
+        .sum::<f64>()
+        / n as f64;
     let topics=topics.into_iter().map(|(key,[n,c,s,h,f])|(key,json!({"questions":n,"candidate":c,"shortlist":audited.then_some(s),"hit5":h,"hit1":f}))).collect::<serde_json::Map<_,_>>();
     ms.sort_by(f64::total_cmp);
     let len = ms.len();
     Ok(
-        json!({"ranks":ranks,"topics":topics,"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
+        json!({"mrr5":mrr,"missing":n-counts[0],"lost_before_rerank":audited.then_some(counts[0]-counts[1]),"ranks":ranks,"topics":topics,"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
     )
 }
 pub fn run(csv: bool, labels: &std::path::Path, trace: &std::path::Path) -> Result<()> {
@@ -121,6 +127,8 @@ fn detects_lost_candidate_and_bad_trace() {
     assert_eq!(v["candidate"], 1);
     assert_eq!(v["topics"]["test"]["candidate"], 1);
     assert_eq!(v["shortlist"], 0);
+    assert_eq!(v["lost_before_rerank"], 1);
+    assert_eq!(v["mrr5"], 0.);
     rs[0].urls.push("b".into());
     assert!(evaluate(&ls, &rs).is_err());
 }
