@@ -405,13 +405,14 @@ impl Index {
                 return 0.;
             }
             let path = url
+                .trim_end_matches('/')
                 .rsplit('/')
                 .take(2)
                 .collect::<Vec<_>>()
                 .join("/")
                 .to_ascii_lowercase();
             api.iter()
-                .filter(|group| group.split('|').any(|word| path.contains(word)))
+                .filter(|group| group.split('|').any(|word| api_token(&path, word)))
                 .count() as f64
                 / api.len() as f64
         };
@@ -586,6 +587,8 @@ impl Index {
                     && let Some((id, _)) = hits
                         .iter()
                         .take(32)
+                        .rev()
+                        .filter(|x| v[x.0].is_finite())
                         .max_by(|a, b| v[a.0].total_cmp(&v[b.0]))
                     && v[*id] > 0.5
                     && !anchors.contains(id)
@@ -1238,4 +1241,15 @@ fn api_cues(q: &str) -> Vec<&'static str> {
 fn api_alias_group_counts_once() {
     assert_eq!(api_cues("音声の音響"), ["audio|speech"]);
     assert!(api_cues("色を変える").is_empty());
+}
+
+fn api_token(path: &str, word: &str) -> bool {
+    path.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| token == word)
+}
+#[test]
+fn api_tokens_ignore_struct_prefix() {
+    assert!(!api_token("struct.vec.html", "str"));
+    assert!(api_token("primitive.str.html", "str"));
+    assert!(!api_token("request", "eq"));
 }

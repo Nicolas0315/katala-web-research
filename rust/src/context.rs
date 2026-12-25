@@ -131,7 +131,12 @@ struct Row {
 }
 pub fn train(hard: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
-        return Err("fit-context INDEX LABELS TRACE ...".into());
+        return Err(if hard {
+            "fit-misses INDEX LABELS TRACE ..."
+        } else {
+            "fit-context INDEX LABELS TRACE ..."
+        }
+        .into());
     }
     let mut context = Context::default();
     let mut map = HashMap::new();
