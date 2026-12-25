@@ -130,3 +130,132 @@ fn signedness_and_domain() {
     Tags::new(&docs).apply("平均", &mut hits);
     assert!(hits[2].1 > 0.);
 }
+
+const OPERATORS: &[(&str, &str)] = &[
+    ("左シフト|左にずら|左に移動", "lshift|shl"),
+    ("右シフト|右にずら|右に移動", "rshift|shr"),
+    ("排他的論理和|排他論理和", "xor|bitxor"),
+    ("絶対値", "abs|absolute"),
+    ("複素数", "complex"),
+    ("剰余|余り", "mod|rem"),
+    ("掛け算|乗算|掛け合わせ", "mul|multiply|fmul"),
+    ("減算|引き算|差し引", "sub|subtract|fsub"),
+    ("加算|足し算", "add|fadd"),
+    ("除算|割り算", "div|divide|fdiv"),
+    ("累乗|べき乗", "power|pow"),
+    ("反転", "invert|not"),
+    ("桁あふれ|オーバーフロー", "overflow|overflowing"),
+    ("スレッド", "thread|pthread"),
+    ("ソケット", "socket"),
+    ("時刻", "time"),
+    ("バイト列", "tobytes|bytes"),
+    ("バイト数|バイト長", "itemsize|size"),
+    ("文字列表現", "repr|str"),
+    ("乱数", "random"),
+    ("指数分布", "exponential"),
+    ("マスク付|マスクされ", "ma|maskedarray"),
+    ("多項式", "polynomial"),
+    ("スカラー", "generic|scalar"),
+    ("多次元配列", "ndarray"),
+    ("配列コンテナ", "container"),
+    ("最大次数", "maxpower"),
+    ("変数名|変数の表記", "symbol"),
+    ("逆順", "reverse|flip"),
+];
+fn numbers(q: &str) -> String {
+    let mut out = String::new();
+    let mut tens = 0;
+    let mut digit = 0;
+    for c in q.chars().chain([' ']) {
+        if let Some(d) = "零一二三四五六七八九".chars().position(|x| x == c) {
+            digit = d;
+            continue;
+        }
+        if c == '十' {
+            tens = 10 * digit.max(1);
+            digit = 0;
+            continue;
+        }
+        if tens + digit > 0 {
+            out.push_str(&(tens + digit).to_string());
+            tens = 0;
+            digit = 0;
+        }
+        out.push(c);
+    }
+    out
+}
+fn detail(q: &str, url: &str) -> f64 {
+    let rust = url.starts_with("https://doc.rust-lang.org/");
+    if !rust && !url.starts_with("https://numpy.org/") {
+        return 0.;
+    }
+    let path = url
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".html")
+        .to_ascii_lowercase();
+    let mut score = 0.;
+    for (jp, en) in OPERATORS {
+        if !jp.split('|').any(|k| q.contains(k)) {
+            continue;
+        }
+        if path.split(['.', '_']).any(|s| {
+            en.split('|').any(|token| {
+                s == token || (s.strip_prefix('r') == Some(token) && q.contains("右辺"))
+            })
+        }) {
+            score += 0.035;
+        }
+    }
+    if rust {
+        for word in path.split(['.', '_']) {
+            let Some(kind) = word.chars().next().filter(|c| matches!(c, 'i' | 'u' | 'f')) else {
+                continue;
+            };
+            let (width, lanes) = word[1..].split_once('x').unwrap_or((&word[1..], ""));
+            if !matches!(width, "8" | "16" | "32" | "64" | "128") {
+                continue;
+            }
+            if let Some(w) = q
+                .split_once("ビット")
+                .and_then(|(s, _)| s.rsplit(|c: char| !c.is_ascii_digit()).next())
+                .filter(|w| !w.is_empty())
+            {
+                score += if w == width { 0.05 } else { -0.06 };
+            }
+            if !lanes.is_empty()
+                && ["個", "要素", "レーン", "本"].iter().any(|unit| {
+                    q.split_once(unit).is_some_and(|(s, _)| {
+                        s.rsplit(|c: char| !c.is_ascii_digit()).next() == Some(lanes)
+                    })
+                })
+            {
+                score += 0.05
+            }
+            for (k, t) in [('i', "符号付き"), ('u', "符号なし"), ('f', "浮動小数")] {
+                if q.contains(t) {
+                    score += if k == kind { 0.03 } else { -0.05 }
+                }
+            }
+        }
+    }
+    score
+}
+pub fn refine(q: &str, docs: &[(String, String, String)], hits: &mut [(usize, f64)], weight: f64) {
+    let q = numbers(q);
+    for (i, s) in hits {
+        *s += weight * detail(&q, &docs[*i].0).clamp(-0.12, 0.14);
+    }
+}
+#[test]
+fn widths_and_operators() {
+    let q = numbers("符号付き十六ビット整数を八個");
+    assert!(
+        detail(&q, "https://doc.rust-lang.org/type.i16x8.html")
+            > detail(&q, "https://doc.rust-lang.org/type.u8x16.html")
+    );
+    assert!(detail("絶対値", "https://numpy.org/numpy.ma.__abs__.html") > 0.);
+    assert_eq!(detail("絶対値", "https://example.org/abs"), 0.);
+}

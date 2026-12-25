@@ -608,6 +608,10 @@ impl Index {
             retain_evidence(&mut hits, 64, &preferred);
         }
         self.tech.apply(&goal, &mut hits);
+        let precise = std::env::var("KWR_RANK24").as_deref() == Ok("1");
+        if precise {
+            technical::refine(&goal, &self.docs, &mut hits, 0.7);
+        }
         hits.sort_by(order);
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {
@@ -797,6 +801,10 @@ impl Index {
                     *s += 0.004 * top.score(&goal, url, i, pre);
                 }
             }
+            hits.sort_by(order);
+        }
+        if precise {
+            technical::refine(&goal, &self.docs, &mut hits, 1.0);
             hits.sort_by(order);
         }
         if protected.len() >= 3 {

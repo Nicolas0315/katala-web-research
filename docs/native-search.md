@@ -345,3 +345,9 @@ concurrency setting. Use the four-stream native trace recorder.
 - `KWR_SELECTIVE=1` loads mmarco-mMiniLMv2-L12-H384-v1 alongside the primary neural reranker. Only a gap below 0.002 between the two leaders triggers extra inference. This saves computation but still requires memory for both models. Do not combine with `KWR_XLM=1`. Check `selective_xlm_calls` in pooled evaluations (null for incomplete telemetry).
 
 All switches default off. Keep tuning and final labels separate. The Rust join-operations command accepts multiple answer shards between the items and final HTTP status file.
+
+### P24 ranking experiment
+
+Set `KWR_RANK24=1` to score Rust integer widths, signedness, vector lanes and Rust/NumPy operator terms before shortlisting and again before evidence retention. Only the Rust and NumPy reference hosts are eligible. The bonuses are heuristic and may confuse ambiguous expressions. Default off.
+
+`kwr-local operation-batches ITEMS` reads an array of URL and desc records and emits JSON lines of at most ten keyed excerpts each for offline question preparation. It does not submit excerpts. Use the returned keys with join-operations and keep evaluation labels separate.
