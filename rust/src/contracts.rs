@@ -158,6 +158,7 @@ fn contract_fields() {
 }
 
 // Only multilingual E5 receives glosses. Ruri keeps the original Japanese.
+#[cfg(any(feature = "neural", test))]
 pub fn bilingual(query: &str) -> String {
     let mut text = query.to_owned();
     for (ja, en) in TERMS {
