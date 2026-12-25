@@ -432,3 +432,67 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
 }
+
+// Join answers by a digest of the source URL, never by model output position.
+pub fn join_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let [items, answers, statuses] = paths.as_slice() else {
+        return Err("join-operations ITEMS ANSWERS HTTP_STATUS".into());
+    };
+    let source: Vec<Value> = read(items)?;
+    let mut responses = BTreeMap::new();
+    for line in BufReader::new(File::open(answers)?).lines() {
+        let line = line?;
+        let Some((key, q)) = line.trim().split_once(char::is_whitespace) else {
+            continue;
+        };
+        if key.len() == 10
+            && key.bytes().all(|c| c.is_ascii_hexdigit())
+            && responses
+                .insert(key.to_owned(), q.trim().to_owned())
+                .is_some()
+        {
+            return Err("duplicate response key".into());
+        }
+    }
+    let mut ok = BTreeSet::new();
+    for line in BufReader::new(File::open(statuses)?).lines() {
+        let line = line?;
+        if let [a, "200", b] = line.split_whitespace().collect::<Vec<_>>().as_slice()
+            && a == b
+        {
+            ok.insert(a.to_string());
+        }
+    }
+    let mut keys = BTreeSet::new();
+    let mut out = Vec::new();
+    for row in source {
+        let u = row["url"].as_str().ok_or("missing URL")?;
+        let key = format!("{:x}", Sha256::digest(u.as_bytes()))[..10].to_owned();
+        if !keys.insert(key.clone()) {
+            return Err("ambiguous source key".into());
+        }
+        let Some(q) = responses.get(&key) else {
+            continue;
+        };
+        if ok.contains(u) && operation_prompt(q) {
+            out.push(json!({"id":key,"topic":row["product"],"query":q,"url":u}));
+        }
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &out)?;
+    Ok(())
+}
+fn operation_prompt(q: &str) -> bool {
+    static INVALID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new("[a-zA-Zａ-ｚＡ-Ｚ0-9０-９/_]|読む|確認|調べ|参照|知る|使い方|仕様|説明|見る|探す|学ぶ|把握|知りたい|理解|学び|仕組み|確認したい|ナムパイ|ナンパイ|パイソン|ラスト言語|リナックス|ジャバスクリプト|モジラ|エムディーエヌ").unwrap()
+    });
+    (12..=75).contains(&q.chars().count())
+        && q.chars().any(|c| ('ぁ'..='ん').contains(&c))
+        && !INVALID.is_match(q)
+}
+#[test]
+fn filter_prompts() {
+    assert!(operation_prompt("配列の全要素を逆順に並べ替えたい"));
+    assert!(!operation_prompt("配列の並べ替えの仕組みを知りたい"));
+    assert!(!operation_prompt("配列をNumPyで逆順に並べたい"));
+}

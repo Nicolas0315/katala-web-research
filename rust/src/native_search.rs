@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    operations: bool,
     sqlite_terms: bool,
     domains: HashMap<String, body::Model>,
     first: Option<body::Model>,
@@ -202,6 +203,7 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            operations: std::env::var("KWR_OPERATIONS").as_deref() == Ok("1"),
             sqlite_terms: std::env::var("KWR_SQLITE_TERMS").as_deref() == Ok("1"),
             domain_recovery: std::env::var("KWR_DOMAIN_RECOVERY").as_deref() == Ok("1"),
             ..Self::default()
@@ -237,6 +239,8 @@ impl Index {
         }
         if let Some(path) = std::env::var_os("KWR_RANKER") {
             idx.ranker = Some(serde_json::from_reader(File::open(path)?)?);
+        }
+        if idx.operations || idx.ranker.is_some() {
             for (i, (url, _, _)) in idx.docs.iter().enumerate() {
                 for w in learn::concepts(url) {
                     idx.paths.entry(w).or_default().push(i);
@@ -290,6 +294,42 @@ impl Index {
         if self.sqlite_terms {
             lexical_keys.extend(sqlite_expansions(&goal));
         }
+        let groups = if self.operations
+            && [
+                "配列",
+                "行列",
+                "多項式",
+                "複素数",
+                "次元",
+                "乱数",
+                "ベクトル",
+                "標準偏差",
+                "中央値",
+            ]
+            .iter()
+            .any(|w| goal.contains(w))
+        {
+            operation_groups(&goal)
+        } else {
+            Vec::new()
+        };
+        let mut matched = HashMap::<usize, f64>::new();
+        for words in &groups {
+            let mut ids = HashSet::new();
+            for w in words.split_whitespace() {
+                lexical_keys.push(w.to_owned());
+                if let Some(list) = self.paths.get(w) {
+                    ids.extend(
+                        list.iter()
+                            .copied()
+                            .filter(|&i| self.hosts[i] == "numpy.org"),
+                    );
+                }
+            }
+            for id in ids {
+                *matched.entry(id).or_default() += 1. / groups.len() as f64;
+            }
+        }
         lexical_keys.sort();
         lexical_keys.dedup();
         for key in &lexical_keys {
@@ -322,6 +362,11 @@ impl Index {
                 if *s > 0. && h.trim_start_matches("www.") == domain.trim_start_matches("www.") {
                     *s += 0.045;
                 }
+            }
+        }
+        for (&id, &coverage) in &matched {
+            if score[id] > 0. {
+                score[id] += 0.14 * coverage;
             }
         }
         let intent = intent::Goal::parse(&goal);
@@ -444,6 +489,14 @@ impl Index {
                 *s += 0.045 * model.predict(&body::Passage::new(title, text), &keys, intent);
             }
             hits[..count].sort_by(order);
+        }
+        if !matched.is_empty() {
+            for (id, s) in &mut hits {
+                if let Some(c) = matched.get(id) {
+                    *s += 0.18 * c;
+                }
+            }
+            hits.sort_by(order);
         }
         hits.truncate(5);
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
@@ -816,4 +869,58 @@ fn domain_recovery_is_opt_in() -> Result<()> {
         assert!(experiment.postings["alpha"][0].1 > baseline.postings["alpha"][0].1);
     }
     Ok(())
+}
+
+// Group synonyms so repeating the same operation does not multiply its score.
+fn operation_groups(q: &str) -> Vec<&'static str> {
+    [
+        ("軸を移|軸の位置|軸の順", "moveaxis swapaxes transpose"),
+        ("転置|行と列を入れ替", "transpose"),
+        ("平坦|一次元に|一次元化", "flatten ravel"),
+        ("形状を変|形を変|次元を変", "reshape"),
+        ("分割|等分", "split hsplit vsplit"),
+        ("連結|結合|積み重", "concatenate stack hstack vstack"),
+        ("累積和|累積合計", "cumsum accumulate"),
+        ("平均", "mean average"),
+        ("標準偏差", "std"),
+        ("中央値", "median"),
+        ("最大値", "max amax argmax"),
+        ("最小値", "min amin argmin"),
+        ("重複を除|重複しない", "unique dedup"),
+        ("並べ替|ソート", "sort argsort"),
+        ("逆行列", "inv"),
+        ("固有値", "eig eigvals eigh"),
+        ("乱数", "random rng"),
+        ("乱択|無作為", "choice sample"),
+        ("行列積|行列として掛|行列の積", "matmul"),
+        ("要素ごとの積|要素同士を掛", "mul multiply"),
+        ("移動バイト|ストライド", "strides"),
+        ("要素数", "size"),
+        ("次元数", "ndim"),
+        ("レコード配列", "record recarray"),
+        ("マスク配列", "masked mask"),
+        ("虚数部", "imag"),
+        ("実数部", "real"),
+        ("共役", "conj conjugate"),
+        ("余り|剰余", "mod imod remainder"),
+        ("切り捨て除算", "floordiv ifloordiv"),
+        ("左にビット|左シフト", "lshift"),
+        ("右にビット|右シフト", "rshift"),
+        ("汎用関数", "ufunc"),
+        ("エルミート", "hermite"),
+        ("多項式", "polynomial"),
+    ]
+    .into_iter()
+    .filter_map(|(patterns, words)| patterns.split('|').any(|p| q.contains(p)).then_some(words))
+    .collect()
+}
+
+#[test]
+fn operation_aliases_are_grouped() {
+    assert_eq!(
+        operation_groups("配列を分割して等分する"),
+        ["split hsplit vsplit"]
+    );
+    assert!(operation_groups("指定された軸").is_empty());
+    assert_eq!(operation_groups("標準偏差を求める"), ["std"]);
 }
