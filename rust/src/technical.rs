@@ -164,21 +164,21 @@ const OPERATORS: &[(&str, &str)] = &[
 ];
 fn numbers(q: &str) -> String {
     let mut out = String::new();
-    let mut tens = 0;
+    let mut units_sum = 0;
     let mut digit = 0;
     for c in q.chars().chain([' ']) {
         if let Some(d) = "零一二三四五六七八九".chars().position(|x| x == c) {
             digit = d;
             continue;
         }
-        if c == '十' {
-            tens = 10 * digit.max(1);
+        if matches!(c, '百' | '十') {
+            units_sum += (if c == '百' { 100 } else { 10 }) * digit.max(1);
             digit = 0;
             continue;
         }
-        if tens + digit > 0 {
-            out.push_str(&(tens + digit).to_string());
-            tens = 0;
+        if units_sum + digit > 0 {
+            out.push_str(&(units_sum + digit).to_string());
+            units_sum = 0;
             digit = 0;
         }
         out.push(c);
@@ -249,6 +249,21 @@ pub fn refine(q: &str, docs: &[(String, String, String)], hits: &mut [(usize, f6
         *s += weight * detail(&q, &docs[*i].0).clamp(-0.12, 0.14);
     }
 }
+#[test]
+fn hundred_width_is_not_truncated() {
+    let q = numbers("百二十八ビットの符号なし整数型");
+    assert_eq!(q.trim(), "128ビットの符号なし整数型");
+    assert_eq!(numbers("二百十六").trim(), "216");
+    let score = |ty: &str| {
+        detail(
+            &q,
+            &format!("https://doc.rust-lang.org/std/primitive.{ty}.html"),
+        )
+    };
+    assert!(score("u128") > score("usize"));
+    assert!(score("u128") > score("u64"));
+}
+
 #[test]
 fn widths_and_operators() {
     let q = numbers("符号付き十六ビット整数を八個");
