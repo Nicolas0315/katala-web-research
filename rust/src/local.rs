@@ -637,6 +637,9 @@ fn main() -> Result<()> {
     if mode == "audit-index" {
         return native_search::audit(args.next().ok_or("index")?.as_ref());
     }
+    if mode == "rank-csv" {
+        return metrics::rank_csv(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "compare-traces" {
         return metrics::compare(args.map(std::path::PathBuf::from).collect());
     }
@@ -665,8 +668,11 @@ fn main() -> Result<()> {
     if mode == "contrast-pairs" {
         return learn::contrasts(args.map(std::path::PathBuf::from).collect());
     }
-    if mode == "fit-body" {
-        return body::train(args.map(std::path::PathBuf::from).collect());
+    if mode == "fit-body" || mode == "fit-first" {
+        return body::train(
+            mode == "fit-first",
+            args.map(std::path::PathBuf::from).collect(),
+        );
     }
     if mode == "fit-ranker" {
         return learn::fit(args.map(std::path::PathBuf::from).collect());

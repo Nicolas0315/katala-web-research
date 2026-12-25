@@ -74,7 +74,7 @@ One stdio client can multiplex four requests with distinct JSON-RPC IDs. Match r
 
 ## Conditional ranking and trace diagnostics
 
-A match on an object together with an operation or constraint receives an extra soft score. This includes array axes, missing values, backup and restoration. Neural reranking uses the first two scores to set a floor of 5, 6 or 8 entries. Candidates within 0.017 of fifth place can expand the batch up to 14 entries, even for a clear winner.
+A match on an object together with an operation or constraint receives an extra soft score. This includes array axes, missing values, backup and restoration. Neural reranking uses the first two scores to set a floor of 5, 6 or 8 entries. Candidates within 0.017 of fifth place can expand the batch up to 14 entries. With `KWR_WIDE_RERANK=1`, the floors are 7, 8 or 10, the tolerance is 0.024 and the cap is 16.
 
 The score-trace JSON includes ranks in label order. Each entry records the first matching candidate, shortlist and final rank (one-based, null if absent or unaudited). Fragment variants are treated as the same page. Use the aggregate shortlist field to check whether that stage was audited.
 
@@ -105,3 +105,13 @@ With this option, for Python, React and NumPy the index adds a cleaned opening p
 Run `kwr-local fetch-numpy rows.jsonl snapshots` before refresh-numpy to download missing short-page snapshots. Only HTTPS NumPy documentation HTML paths are accepted. Redirects are disabled. Existing snapshots are kept. Use a fresh directory for a full refresh. The command stops on HTTP or content errors and does not replace the input file.
 
 On systems with /bin/ps, KWR_PROFILE=1 samples the child processes every 300 ms and includes the final sample in sampled_peak_kib. A short spike can be missed. Run `kwr-local compare-traces labels.json run1.json run1.profile run2.json run2.profile` to produce an array of per-run metrics in argument order. Provide the matching profile from each trace invocation. The command checks call counts but cannot detect switched profiles with equal lengths.
+
+## First-place reranking and CSV evaluation
+
+Set KWR_WIDE_RERANK=1 to try a wider neural reranking budget (7–16 instead of 5–14 when enough candidates exist). Compare latency and first-place accuracy separately from the other options.
+
+With KWR_SQLITE_TERMS=1, SQLite reference pages index underscore-separated identifiers as words. This also expands Japanese queries across the whole index. The expansions cover statements, column values, connection modes and journaling. Use a corpus containing the relevant API references.
+
+Run `kwr-local fit-first rows.jsonl previous-labels.json previous-trace.json > first.json` on historical data. For each incorrect winner this trains a pairwise comparison against the first accepted URL. Set KWR_FIRST to this file to reorder only the five finalists. The model is optional. Do not reuse these labels to estimate generalization.
+
+Run `kwr-local rank-csv labels.json trace.json` to export candidate, shortlist and final position in label order. Position and question numbers are one-based. Missing positions are empty. Use score-trace to distinguish unaudited shortlists. Use latency-csv for individual requests and compare-traces for multiple runs.
