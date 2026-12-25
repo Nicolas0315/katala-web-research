@@ -321,7 +321,7 @@ fn query(s: &str) -> Signature {
     Signature {
         domain: 0,
         types: query_bits(s, TYPES),
-        arith: query_bits(s, ARITH),
+        arith: arithmetic_bits(s),
         mode: if [
             "上書き",
             "破壊的",
@@ -612,6 +612,39 @@ const ARITH: &[(&str, &str)] = &[
     ("論理和", "or"),
     ("行列積", "matmul"),
 ];
+
+fn arithmetic_bits(s: &str) -> u64 {
+    // Consume the longer operation first, leaving separate occurrences intact.
+    let mut rest = s.to_owned();
+    let mut bits = 0;
+    for (phrase, op) in [
+        ("切り捨て除算", "floordiv"),
+        ("整数除算", "floordiv"),
+        ("排他的論理和", "xor"),
+        ("排他論理和", "xor"),
+        ("論理和", "or"),
+    ] {
+        if rest.contains(phrase) {
+            bits |= arithmetic(op).0;
+            rest = rest.replace(phrase, " ");
+        }
+    }
+    bits | query_bits(&rest, ARITH)
+}
+#[test]
+fn ambiguous_operations() {
+    let bit = |op| arithmetic(op).0;
+    assert_eq!(query("整数除算して上書き").arith, bit("floordiv"));
+    assert_eq!(query("排他的論理和を求める").arith, bit("xor"));
+    assert_eq!(
+        query("論理和を取った後に加算").arith,
+        bit("or") | bit("add")
+    );
+    assert_eq!(
+        query("整数除算と通常の除算").arith,
+        bit("floordiv") | bit("truediv")
+    );
+}
 const TYPES: &[(&str, &str)] = &[
     ("定数|最大値|最小値", "constant"),
     ("最大値|上限値", "max"),
