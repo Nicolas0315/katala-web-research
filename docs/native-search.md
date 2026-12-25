@@ -351,3 +351,9 @@ All switches default off. Keep tuning and final labels separate. The Rust join-o
 Set `KWR_RANK24=1` to score Rust integer widths, signedness, vector lanes and Rust/NumPy operator terms before shortlisting and again before evidence retention. Only the Rust and NumPy reference hosts are eligible. The bonuses are heuristic and may confuse ambiguous expressions. Default off.
 
 `kwr-local operation-batches ITEMS` reads an array of URL and desc records and emits JSON lines of at most ten keyed excerpts each for offline question preparation. It does not submit excerpts. Use the returned keys with join-operations and keep evaluation labels separate.
+
+### P25 specialist experiment
+
+Use `kwr-local train-specialists LABELS TRACE [LABELS TRACE ...] > weights.json` with trusted historical labels and corresponding ranked traces. Pair IDs within each input pair. Training uses the first gold URL and first matching trace round, comparing it to incorrect same-domain results. The bounded margin updates produce separate Rust and NumPy weight vectors. Reserve separate tuning and evaluation sets.
+
+Set `KWR_RANK25` to the local weights file and leave `KWR_RANK24` unset. The loader precomputes document features. Query-time bonuses are reused before shortlist selection and final evidence retention. Rust widths, lane counts, type and constant markers and NumPy array families and reverse operators are heuristic features. Other hosts receive no direct bonus. This experiment is disabled by default.

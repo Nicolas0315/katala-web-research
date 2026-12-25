@@ -274,3 +274,264 @@ fn widths_and_operators() {
     assert!(detail("絶対値", "https://numpy.org/numpy.ma.__abs__.html") > 0.);
     assert_eq!(detail("絶対値", "https://example.org/abs"), 0.);
 }
+
+const EXTRAS: &[(&str, &str)] = &[
+    ("定数|最小値|最大値|上限値|下限値", "constant"),
+    ("最小値|下限値", "min"),
+    ("最大値|上限値", "max"),
+    ("関数|呼び出", "fn"),
+    ("型|別名", "type"),
+    ("マスク", "mask"),
+    ("並列|ベクトル|レーン", "simd"),
+    ("構造体", "struct"),
+    ("列挙", "enum"),
+    ("右辺|右側のオペランド", "reverse"),
+    ("左辺", "forward"),
+    ("欠損|マスク", "maskedarray|ma"),
+    ("配列", "ndarray"),
+    ("行列", "matrix"),
+    ("スカラー", "generic"),
+    ("乱数", "random"),
+    ("型変換|変換したい", "astype|from|into"),
+    ("ビット単位", "bitwise"),
+    ("複製|コピー", "copy|clone"),
+    ("等しい|一致", "eq|equal"),
+    ("切り捨て", "floor|trunc"),
+    ("商", "div|floordiv|divide"),
+];
+#[derive(Default, Clone, Copy)]
+struct Signature {
+    domain: u8,
+    ops: u64,
+    tags: u64,
+    width: u16,
+    lanes: u16,
+    kind: u8,
+}
+fn before(s: &str, suffix: &str) -> u16 {
+    s.split_once(suffix)
+        .and_then(|(a, _)| a.rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .unwrap_or_default()
+}
+fn query(s: &str) -> Signature {
+    let n = numbers(s);
+    Signature {
+        domain: 0,
+        ops: query_bits(s, OPERATORS),
+        tags: query_bits(s, EXTRAS),
+        width: before(&n, "ビット"),
+        lanes: ["個", "要素", "レーン", "本", "つ"]
+            .iter()
+            .map(|x| before(&n, x))
+            .find(|&i| i > 0)
+            .unwrap_or_default(),
+        kind: if s.contains("符号なし") {
+            b'u'
+        } else if s.contains("符号付き") {
+            b'i'
+        } else if s.contains("浮動小数") {
+            b'f'
+        } else {
+            0
+        },
+    }
+}
+fn page(url: &str) -> Signature {
+    let rust = url.starts_with("https://doc.rust-lang.org/");
+    if !rust && !url.starts_with("https://numpy.org/") {
+        return Signature::default();
+    }
+    let mut path = url
+        .rsplit('/')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".")
+        .to_ascii_lowercase();
+    let mut p = Signature {
+        domain: if rust { 1 } else { 2 },
+        ..Signature::default()
+    };
+    if rust {
+        for word in path.split(['.', '_']) {
+            let raw = if let Some(rest) = word.strip_prefix("mask") {
+                rest
+            } else if word.starts_with(['i', 'u', 'f']) {
+                &word[1..]
+            } else {
+                continue;
+            };
+            let (w, l) = raw.split_once('x').unwrap_or((raw, ""));
+            if matches!(w, "8" | "16" | "32" | "64" | "128") {
+                p.width = w.parse().unwrap_or_default();
+                p.lanes = l.parse().unwrap_or_default();
+                p.kind = word.as_bytes()[0];
+                break;
+            }
+        }
+        if p.kind == b'm' {
+            path.push_str(".mask")
+        }
+    } else if let Some(op) = path.split("__").nth(1).map(str::to_owned) {
+        if let Some(base) = op.strip_prefix('r').filter(|x| {
+            matches!(
+                *x,
+                "add"
+                    | "sub"
+                    | "mul"
+                    | "truediv"
+                    | "floordiv"
+                    | "mod"
+                    | "pow"
+                    | "xor"
+                    | "lshift"
+                    | "rshift"
+                    | "and"
+                    | "or"
+            )
+        }) {
+            path.push_str(&format!(".reverse.{base}"));
+        } else {
+            path.push_str(".forward")
+        }
+    }
+    p.ops = page_bits(&path, OPERATORS);
+    p.tags = page_bits(&path, EXTRAS);
+    p
+}
+type Weights = [f64; 8];
+fn features(q: Signature, p: Signature) -> Weights {
+    let eq = |a: u16, b: u16| {
+        if a == 0 || b == 0 {
+            0.
+        } else if a == b {
+            1.
+        } else {
+            -1.
+        }
+    };
+    let matches = q.tags & p.tags;
+    [
+        f64::from((q.ops & p.ops).count_ones().min(3)),
+        f64::from((matches & 31).count_ones()),
+        f64::from((matches & 32) != 0),
+        f64::from((matches >> 6).count_ones()),
+        eq(q.width, p.width),
+        eq(q.lanes, p.lanes),
+        eq(q.kind.into(), p.kind.into()),
+        if p.lanes > 0 && q.lanes == 0 && q.tags & 65 == 1 {
+            -1.
+        } else {
+            0.
+        },
+    ]
+}
+fn dot(a: Weights, b: Weights) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+#[derive(Default)]
+pub struct Specialist {
+    pages: Vec<Signature>,
+    weights: [Weights; 2],
+}
+impl Specialist {
+    pub fn load(
+        path: std::path::PathBuf,
+        docs: &[(String, String, String)],
+    ) -> super::Result<Self> {
+        let weights: [Weights; 2] = serde_json::from_reader(std::fs::File::open(path)?)?;
+        if weights
+            .iter()
+            .flatten()
+            .any(|w| !w.is_finite() || w.abs() > 1.)
+        {
+            return Err("invalid specialist weights".into());
+        }
+        Ok(Self {
+            pages: docs.iter().map(|d| page(&d.0)).collect(),
+            weights,
+        })
+    }
+    pub fn bonuses(&self, s: &str, hits: &[(usize, f64)]) -> Vec<(usize, f64)> {
+        if self.pages.is_empty() {
+            return vec![];
+        }
+        let q = query(s);
+        hits.iter()
+            .filter_map(|&(i, _)| {
+                let p = self.pages[i];
+                if p.domain == 0 {
+                    return None;
+                }
+                let score = dot(features(q, p), self.weights[usize::from(p.domain - 1)]);
+                Some((i, score.clamp(-0.12, 0.14)))
+            })
+            .collect()
+    }
+}
+pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
+    use serde_json::Value;
+    if paths.is_empty() || !paths.len().is_multiple_of(2) {
+        return Err("expected LABELS TRACE pairs".into());
+    }
+    let mut weights = [[0.035, 0.045, 0.09, 0.035, 0.05, 0.055, 0.04, 0.06]; 2];
+    let read = |file: &std::path::Path| -> super::Result<Vec<Value>> {
+        Ok(serde_json::from_reader(std::fs::File::open(file)?)?)
+    };
+    let mut counts = [0; 2];
+    for pair in paths.chunks_exact(2) {
+        let trace = read(&pair[1])?;
+        let mut seen = std::collections::HashSet::new();
+        for item in read(&pair[0])? {
+            let id = item["id"].as_str().ok_or("missing id")?;
+            if !seen.insert(id.to_owned()) {
+                return Err("duplicate id".into());
+            }
+            let row = trace
+                .iter()
+                .find(|r| r["id"] == id)
+                .ok_or("missing trace")?;
+            let url = item["gold"][0].as_str().ok_or("missing gold")?;
+            let target = page(url);
+            if target.domain == 0 {
+                continue;
+            }
+            let q = query(item["query"].as_str().ok_or("missing query")?);
+            let good = features(q, target);
+            let k = usize::from(target.domain - 1);
+            for alt in row["urls"].as_array().ok_or("missing urls")? {
+                let u = alt.as_str().ok_or("invalid url")?;
+                let p = page(u);
+                if u == url || p.domain != target.domain {
+                    continue;
+                }
+                let bad = features(q, p);
+                let delta: Weights = std::array::from_fn(|i| good[i] - bad[i]);
+                if dot(delta, weights[k]) < 0.06 {
+                    for (w, x) in weights[k].iter_mut().zip(delta) {
+                        *w = (*w + 0.002 * x).clamp(0., 0.12)
+                    }
+                    counts[k] += 1;
+                }
+            }
+        }
+    }
+    if counts.contains(&0) {
+        return Err("missing domain pairs".into());
+    }
+    eprintln!("pair updates {counts:?}");
+    println!("{}", serde_json::to_string(&weights)?);
+    Ok(())
+}
+#[test]
+fn distinguishes_masks_constants_and_reverse_ops() {
+    let q = query("六十四ビット幅の八要素マスク");
+    let p = page("https://doc.rust-lang.org/simd/type.mask64x8.html");
+    assert_eq!(features(q, p)[2], 1.);
+    assert_eq!(p.lanes, 8);
+    let c = page("https://doc.rust-lang.org/u32/constant.MIN.html");
+    assert_eq!(c.width, 32);
+    let q = query("右辺で引き算");
+    let a = page("https://numpy.org/numpy.ndarray.__rsub__.html");
+    let b = page("https://numpy.org/numpy.ndarray.__sub__.html");
+    assert!(features(q, a)[3] > features(q, b)[3]);
+}
