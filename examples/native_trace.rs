@@ -82,6 +82,7 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_RETENTION").map(|p| ("KWR_RETENTION", p)))
             .envs(std::env::var_os("KWR_CALIBRATE").map(|p| ("KWR_CALIBRATE", p)))
             .envs(std::env::var_os("KWR_SECTIONS").map(|p| ("KWR_SECTIONS", p)))
+            .envs(std::env::var_os("KWR_RESCUE").map(|p| ("KWR_RESCUE", p)))
             .envs(std::env::var_os("KWR_CONTEXT").map(|p| ("KWR_CONTEXT", p)))
             .envs(std::env::var_os("KWR_OPERATIONS").map(|p| ("KWR_OPERATIONS", p)))
             .envs(std::env::var_os("KWR_DOMAINS").map(|p| ("KWR_DOMAINS", p)))

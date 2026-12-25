@@ -126,10 +126,17 @@ struct Label {
 struct Row {
     id: String,
     urls: Vec<String>,
+    #[serde(default)]
+    shortlist: Option<Vec<String>>,
 }
-pub fn train(paths: Vec<PathBuf>) -> Result<()> {
+pub fn train(hard: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
-        return Err("fit-context INDEX LABELS TRACE ...".into());
+        return Err(if hard {
+            "fit-misses INDEX LABELS TRACE ..."
+        } else {
+            "fit-context INDEX LABELS TRACE ..."
+        }
+        .into());
     }
     let mut context = Context::default();
     let mut map = HashMap::new();
@@ -181,14 +188,31 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                     .ok_or("missing training document")
             };
             let good = get(&l.gold[0])?;
-            for u in r
-                .urls
+            let missed = !r.urls.iter().any(|u| learn::accepted(&l.gold, u));
+            let shortlist = r.audited(hard)?;
+            let early = !shortlist.iter().any(|u| learn::accepted(&l.gold, u));
+            if hard && shortlist.is_empty() && !r.urls.is_empty() {
+                return Err("missing shortlist".into());
+            }
+            let negatives = if hard && missed && early {
+                shortlist
+            } else {
+                &r.urls
+            };
+            for u in negatives
                 .iter()
                 .take(5)
                 .filter(|u| !learn::accepted(&l.gold, u))
             {
                 let bad = get(u)?;
-                pairs.push(std::array::from_fn(|i| good[i] - bad[i]));
+                let pair = std::array::from_fn(|i| good[i] - bad[i]);
+                pairs.push(pair);
+                if hard && missed {
+                    pairs.push(pair);
+                }
+                if hard && missed && !early {
+                    pairs.push(pair);
+                }
             }
         }
     }
@@ -203,6 +227,10 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                 weights[i] += 0.025 * (x[i] * scale - 0.005 * weights[i]);
             }
         }
+    }
+    if hard && let Some(prior) = std::env::var_os("KWR_CONTEXT_PRIOR") {
+        let base: Vector = serde_json::from_reader(File::open(prior)?)?;
+        weights = std::array::from_fn(|i| 0.85 * base[i] + 0.15 * weights[i]);
     }
     serde_json::to_writer(io::stdout().lock(), &weights)?;
     Ok(())
@@ -227,4 +255,25 @@ fn mixed_case_query_matches_lowercase_title() {
     let f = c.features("MaskedArrayのサイズを取得したい");
     assert_eq!(f, c.features("maskedarrayのサイズを取得したい"));
     assert!(f[0][3] > f[1][3] && f[1][4] > 0.);
+}
+
+impl Row {
+    fn audited(&self, hard: bool) -> Result<&[String]> {
+        match self.shortlist.as_deref() {
+            Some(v) => Ok(v),
+            None if hard => Err("missing shortlist".into()),
+            None => Ok(&[]),
+        }
+    }
+}
+#[test]
+fn optional_trace_shortlist() {
+    for row in [
+        json!({"id":"x","urls":[]}),
+        json!({"id":"x","urls":[],"shortlist":null}),
+    ] {
+        let r: Row = serde_json::from_value(row).unwrap();
+        assert!(r.audited(false).is_ok());
+        assert!(r.audited(true).is_err());
+    }
 }

@@ -218,3 +218,25 @@ Use `paired-traces LABELS BASE1 BASE2 TEST1 TEST2` with the answer key and
 the two runs of each configuration. The Rust scorer checks round counts
 and prediction stability, then emits pooled metrics and gained/lost IDs
 for candidate recall, top five and first place.
+
+### P17 opt-in ranking experiment
+
+Use `fit-misses INDEX LABELS TRACE [LABELS TRACE ...]` on training or
+development data only. Use audited traces with shortlists. The pairwise
+context trainer compares missed answers against up to five shortlist
+negatives if dropped early, or final negatives if dropped after refinement.
+It repeats these pairs twice and three times respectively. Requests with
+no results and no shortlist contribute no pairs. Set KWR_CONTEXT_PRIOR at training time for an 85% prior blend. Keep the original context
+model for comparison.
+
+Set KWR_CONTEXT to the new weights and KWR_RESCUE=1 alongside retention
+to reserve a strong context match from the leading 32 candidates. The
+experimental shortlist budget is 12 to 16 where available. Japanese action
+and object cues are matched to Rust and Web API paths before and after
+refinement. These cues supplement the existing semantic encoder.
+
+For isolated scoring use `seal-labels LABELS` after make-labels, then
+blind-queries on that sealed answer key. The stable query-based sort and
+ordinal IDs remove source URL digests and topic blocks from the runner
+input. Use the sealed key for check-split and scoring. Separate runner
+input is not an OS sandbox.

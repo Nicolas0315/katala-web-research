@@ -5,6 +5,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 #[derive(Default)]
 pub struct Index {
     context: Option<context::Context>,
+    rescue: bool,
     calibrated: bool,
     sections: sections::Sections,
     retention: bool,
@@ -213,6 +214,7 @@ impl Index {
             context: std::env::var_os("KWR_CONTEXT")
                 .map(|p| context::Context::load(p.into()))
                 .transpose()?,
+            rescue: std::env::var("KWR_RESCUE").as_deref() == Ok("1"),
             calibrated: std::env::var("KWR_CALIBRATE").as_deref() == Ok("1"),
             retention: std::env::var("KWR_RETENTION").as_deref() == Ok("1"),
             operations: std::env::var("KWR_OPERATIONS").as_deref() == Ok("1"),
@@ -392,6 +394,27 @@ impl Index {
                 score[i] += 0.0015 * value.min(45.);
             }
         }
+        let api = if self.rescue { api_cues(&goal) } else { vec![] };
+        let affinity = |id: usize| -> f64 {
+            let url = &self.docs[id].0;
+            if api.is_empty()
+                || !(url.starts_with("https://doc.rust-lang.org/")
+                    || url.starts_with("https://developer.mozilla.org/")
+                        && url.contains("/Web/API/"))
+            {
+                return 0.;
+            }
+            let path = url
+                .trim_end_matches('/')
+                .rsplit('/')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("/");
+            api.iter()
+                .filter(|group| group.split('|').any(|word| api_token(&path, word)))
+                .count() as f64
+                / api.len() as f64
+        };
         let evidence = self.context.as_ref().map(|c| c.scores(&goal));
         if let Some(v) = &evidence {
             for (i, (s, x)) in score.iter_mut().zip(v).enumerate() {
@@ -554,6 +577,24 @@ impl Index {
                 *s += 0.0003 * support[*id].min(90.);
             }
             hits.sort_by(order);
+            if self.rescue {
+                for (id, s) in &mut hits {
+                    *s += 0.008 * affinity(*id);
+                }
+                hits.sort_by(order);
+                if let Some(v) = &evidence
+                    && let Some((id, _)) = hits
+                        .iter()
+                        .take(32)
+                        .rev()
+                        .filter(|x| v[x.0].is_finite())
+                        .max_by(|a, b| v[a.0].total_cmp(&v[b.0]))
+                    && v[*id] > 0.5
+                    && !anchors.contains(id)
+                {
+                    anchors.push(*id);
+                }
+            }
             let budget = rerank_budget(
                 &hits,
                 std::env::var("KWR_WIDE_RERANK").as_deref() == Ok("1"),
@@ -562,7 +603,11 @@ impl Index {
                 retain_evidence(
                     &mut hits,
                     if self.context.is_some() {
-                        budget.clamp(9, 13)
+                        if self.rescue {
+                            budget.clamp(12, 16)
+                        } else {
+                            budget.clamp(9, 13)
+                        }
                     } else {
                         budget.max(11)
                     },
@@ -624,6 +669,12 @@ impl Index {
                 if counts[&self.hosts[*id]] > 1 {
                     *s += 0.013 * v[*id] * context_weight(self.calibrated, &self.hosts[*id]);
                 }
+            }
+            hits.sort_by(order);
+        }
+        if self.rescue {
+            for (id, s) in &mut hits {
+                *s += 0.004 * affinity(*id);
             }
             hits.sort_by(order);
         }
@@ -1143,4 +1194,78 @@ fn web_api_protection_preserves_non_web_slots() {
         [1, 2, 3, 6, 7]
     );
     assert_eq!(context_weight(false, "developer.mozilla.org"), 1.);
+}
+
+fn api_cues(q: &str) -> Vec<&'static str> {
+    [
+        ("イベント|発火", "event|onmessage"),
+        ("許可|権限", "permission"),
+        ("音声|音響", "audio|speech"),
+        ("再生", "play"),
+        ("動画", "video"),
+        ("画像", "image|bitmap"),
+        ("選択", "select|selection"),
+        ("座標", "point|position"),
+        ("通知", "notification|push"),
+        ("監視", "observer"),
+        ("要素", "element"),
+        ("属性", "attribute"),
+        ("保存", "storage|store"),
+        ("要求", "request"),
+        ("応答", "response"),
+        ("送信", "send|submit"),
+        ("エラー|例外", "error|exception"),
+        ("反復|繰り返", "iter"),
+        ("借用", "borrow|ref"),
+        ("所有権", "owned|into"),
+        ("ポインタ", "ptr|pointer"),
+        ("文字列", "str|string"),
+        ("符号なし", "unsigned|u32|u64"),
+        ("ベクトル", "simd|vec"),
+        ("非同期", "async|future"),
+        ("変換", "convert|from|into"),
+        ("比較", "cmp|eq"),
+        ("読み込", "read"),
+        ("書き込", "write"),
+        ("範囲", "range"),
+        ("分割", "split"),
+        ("並べ替", "sort"),
+        ("結合", "join|concat"),
+    ]
+    .into_iter()
+    .filter_map(|(jp, en)| jp.split('|').any(|p| q.contains(p)).then_some(en))
+    .collect()
+}
+#[test]
+fn api_alias_group_counts_once() {
+    assert_eq!(api_cues("音声の音響"), ["audio|speech"]);
+    assert!(api_cues("色を変える").is_empty());
+}
+
+fn api_token(path: &str, word: &str) -> bool {
+    path.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| {
+            let bytes = token.as_bytes();
+            let mut start = 0;
+            for i in 1..bytes.len() {
+                if bytes[i].is_ascii_uppercase()
+                    && (bytes[i - 1].is_ascii_lowercase()
+                        || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+                {
+                    if token[start..i].eq_ignore_ascii_case(word) {
+                        return true;
+                    }
+                    start = i;
+                }
+            }
+            token[start..].eq_ignore_ascii_case(word)
+        })
+}
+#[test]
+fn api_tokens_ignore_struct_prefix() {
+    assert!(!api_token("struct.vec.html", "str"));
+    assert!(api_token("primitive.str.html", "str"));
+    assert!(!api_token("request", "eq"));
+    assert!(api_token("HTMLAudioElement", "audio"));
+    assert!(api_token("getUserMedia", "media"));
 }
