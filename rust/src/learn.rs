@@ -341,6 +341,7 @@ pub fn contrasts(paths: Vec<std::path::PathBuf>) -> Result<()> {
         if labels.is_empty() || rows.is_empty() || !rows.len().is_multiple_of(labels.len()) {
             return Err("invalid rounds".into());
         }
+        validate_repeats(&rows, labels.len())?;
         for (l, r) in labels.iter().zip(rows) {
             if l.id != r.id {
                 return Err("misaligned labels".into());
@@ -356,4 +357,24 @@ pub fn contrasts(paths: Vec<std::path::PathBuf>) -> Result<()> {
     }
     serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
+}
+
+// Repeated timing runs must agree; train once per question.
+fn validate_repeats(rows: &[Prediction], n: usize) -> Result<()> {
+    for (a, b) in rows.iter().zip(rows.iter().skip(n)) {
+        if a.id != b.id || a.urls != b.urls {
+            return Err("inconsistent repeated trace".into());
+        }
+    }
+    Ok(())
+}
+#[test]
+fn timing_repeats_must_agree() {
+    let p = |id: &str, url: &str| Prediction {
+        id: id.into(),
+        urls: vec![url.into()],
+    };
+    assert!(validate_repeats(&[p("a", "x"), p("a", "x")], 1).is_ok());
+    assert!(validate_repeats(&[p("a", "x"), p("b", "x")], 1).is_err());
+    assert!(validate_repeats(&[p("a", "x"), p("a", "y")], 1).is_err());
 }
