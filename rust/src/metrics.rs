@@ -173,3 +173,32 @@ pub fn compare(paths: Vec<std::path::PathBuf>) -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &reports)?;
     Ok(())
 }
+
+pub fn rank_csv(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, trace] = paths.as_slice() else {
+        return Err("rank-csv LABELS TRACE".into());
+    };
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let rows: Vec<Row> = serde_json::from_reader(std::fs::File::open(trace)?)?;
+    let report = evaluate(&labels, &rows)?;
+    let ranks = report["ranks"].as_array().ok_or("missing ranks")?;
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "question,candidate,shortlist,final")?;
+    for (i, item) in ranks.iter().enumerate() {
+        let col = |key: &str| {
+            item[key]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        };
+        writeln!(
+            out,
+            "{},{},{},{}",
+            i + 1,
+            col("candidate"),
+            col("shortlist"),
+            col("final")
+        )?;
+    }
+    Ok(())
+}

@@ -79,6 +79,7 @@ fn main() -> Result<()> {
             .arg(if shared { "native-shared" } else { "native" })
             .args(&a[1..4])
             .env_clear()
+            .envs(std::env::var_os("KWR_FIRST").map(|p| ("KWR_FIRST", p)))
             .envs(std::env::var_os("KWR_CONTRAST").map(|p| ("KWR_CONTRAST", p)))
             .envs(std::env::var_os("KWR_BODY_MODEL").map(|p| ("KWR_BODY_MODEL", p)))
             .envs(std::env::var_os("KWR_PASSAGE_RESCUE").map(|p| ("KWR_PASSAGE_RESCUE", p)))

@@ -78,7 +78,7 @@ struct Trace {
     id: String,
     urls: Vec<String>,
 }
-pub fn train(paths: Vec<PathBuf>) -> Result<()> {
+pub fn train(first: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
         return Err("fit-body CORPUS LABELS TRACE ...".into());
     }
@@ -105,6 +105,14 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
         if labels.is_empty() || rows.is_empty() || !rows.len().is_multiple_of(labels.len()) {
             return Err("invalid training trace".into());
         }
+        if first
+            && rows
+                .iter()
+                .zip(rows.iter().skip(labels.len()))
+                .any(|(a, b)| a.id != b.id || a.urls != b.urls)
+        {
+            return Err("inconsistent rounds".into());
+        }
         for (l, r) in labels.into_iter().zip(rows) {
             if l.id != r.id {
                 return Err("training id mismatch".into());
@@ -121,6 +129,13 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                 Ok(Passage::new(title, text).features(&keys, goal))
             };
             let good = feature(l.gold.first().ok_or("missing label")?)?;
+            if first {
+                if let Some(url) = r.urls.first().filter(|u| !learn::accepted(&l.gold, u)) {
+                    let other = feature(url)?;
+                    pairs.push(std::array::from_fn(|i| good[i] - other[i]));
+                }
+                continue;
+            }
             let mut before_gold = true;
             for url in r.urls.iter().take(5) {
                 if learn::accepted(&l.gold, url) {

@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    first: Option<body::Model>,
     passage_rescue: bool,
     body: Option<(body::Model, Vec<body::Passage>)>,
     intent: Option<intent::Model>,
@@ -92,6 +93,13 @@ impl Index {
         field(title, 2.);
         field(parsed.path(), 0.5);
         field(body, 1.);
+        if matches!(parsed.host_str(), Some("sqlite.org" | "www.sqlite.org")) {
+            field(&title.replace('_', " "), 2.0);
+            field(
+                &body.chars().take(650).collect::<String>().replace('_', " "),
+                1.4,
+            );
+        }
         let host = parsed.host_str().unwrap_or_default();
         if matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org") {
             let intro = clean_intro(body);
@@ -220,6 +228,9 @@ impl Index {
                 .collect();
             idx.passage_rescue = std::env::var("KWR_PASSAGE_RESCUE").as_deref() == Ok("1");
             idx.body = Some((model, passages));
+        }
+        if let Some(path) = std::env::var_os("KWR_FIRST") {
+            idx.first = Some(serde_json::from_reader(File::open(path)?)?);
         }
         Ok(idx)
     }
@@ -386,6 +397,14 @@ impl Index {
             model.refine(&goal, &self.views, &self.docs, &mut hits)?;
             hits.sort_by(order);
         }
+        if let Some(model) = &self.first {
+            let count = hits.len().min(5);
+            for (id, s) in &mut hits[..count] {
+                let (_, title, text) = &self.docs[*id];
+                *s += 0.045 * model.predict(&body::Passage::new(title, text), &keys, intent);
+            }
+            hits[..count].sort_by(order);
+        }
         hits.truncate(5);
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
  use sha2::{Sha256,Digest};
@@ -522,8 +541,8 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
     let close = hits
         .iter()
         .skip(5)
-        .take(9)
-        .take_while(|x| boundary - x.1 <= 0.017)
+        .take(11)
+        .take_while(|x| boundary - x.1 <= 0.024)
         .count();
     let floor = if lead > 0.08 {
         5
@@ -532,16 +551,16 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
     } else {
         6
     };
-    (5 + close).max(floor).min(hits.len())
+    (5 + close).max(floor + 2).min(hits.len())
 }
 #[cfg(all(test, feature = "neural"))]
 #[test]
 fn bounded_fifth_place_ties() {
     let mut h = vec![(0, 0.4); 64];
     h[0].1 = 1.;
-    assert_eq!(rerank_budget(&h), 14);
+    assert_eq!(rerank_budget(&h), 16);
     h[5..].fill((0, 0.1));
-    assert_eq!(rerank_budget(&h), 5);
+    assert_eq!(rerank_budget(&h), 7);
     assert_eq!(rerank_budget(&[]), 0);
 }
 
@@ -571,6 +590,16 @@ fn contract_sections() {
 fn expand_terms(q: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (jp, en) in [
+        ("書き込み先行", "wal journal"),
+        ("準備済み", "prepared statement"),
+        ("列の値", "column value"),
+        ("結合する値", "bind parameter"),
+        ("照合順序", "collation"),
+        ("問い合わせ", "query statement"),
+        ("データベース", "database"),
+        ("巻き戻", "rollback"),
+        ("読み取り専用", "readonly"),
+        ("排他", "lock"),
         ("配列", "array"),
         ("次元", "dimension shape"),
         ("軸", "axis"),
