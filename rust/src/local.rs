@@ -659,6 +659,9 @@ fn main() -> Result<()> {
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "join-operations" {
+        return learn::join_operations(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "make-labels" {
         return learn::labels(args.map(std::path::PathBuf::from).collect());
     }

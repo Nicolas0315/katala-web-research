@@ -136,3 +136,19 @@ Run `kwr-local rank-csv labels.json trace.json` to export candidate, shortlist a
   and drops notifications. Restart and reconnect after replacing the index.
   A forced shutdown may leave a private temporary directory behind.
   This lexical smoke test is separate from native-shared neural latency.
+
+### P13 operation matching
+
+Set KWR_OPERATIONS=1 to expand selected Japanese numerical queries after
+negation handling. English operation aliases feed lexical retrieval. For
+numpy.org, distinct matched groups in URL concepts also adjust candidate and
+final scores. Synonyms in one group count once. The flag defaults to off.
+
+For evaluation, run `join-operations ITEMS ANSWERS HTTP_STATUS` and pass
+the resulting JSON to make-labels. ITEMS is an array with product and url.
+Each answer line starts with the first ten lowercase hexadecimal digits of
+the SHA-256 digest of the UTF-8 URL, followed by whitespace and the Japanese
+request. The key aligns rows after reordering and is not authentication.
+HTTP_STATUS lines contain original URL, status and effective URL. Only
+unchanged 200 responses qualify. Duplicate keys are errors. Inspect the
+remaining prompts for ambiguity and run check-split before evaluation.
