@@ -558,3 +558,46 @@ pub fn operation_batches(paths: Vec<std::path::PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+
+/// Materialize a previously selected list from local JSONL, preserving order.
+pub fn extract_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [index, manifest] = paths.as_slice() else {
+        return Err("extract-operations INDEX MANIFEST".into());
+    };
+    let mut rows: Vec<Value> = read(manifest)?;
+    let mut ids = BTreeMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        let url = r["url"].as_str().ok_or("missing URL")?;
+        if ids.insert(url.to_owned(), i).is_some() {
+            return Err("duplicate URL".into());
+        }
+    }
+    for line in BufReader::new(File::open(index)?).lines() {
+        let doc: Value = serde_json::from_str(&line?)?;
+        let Some(&i) = doc["url"].as_str().and_then(|u| ids.get(u)) else {
+            continue;
+        };
+        let text = doc["content"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .or_else(|| doc["summary"].as_str())
+            .ok_or("missing excerpt")?;
+        let excerpt = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(750)
+            .collect::<String>();
+        rows[i]["desc"] = json!(format!(
+            "{} {excerpt}",
+            doc["title"].as_str().unwrap_or_default()
+        ));
+        ids.remove(doc["url"].as_str().unwrap());
+    }
+    if !ids.is_empty() {
+        return Err("manifest URL absent from index".into());
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}

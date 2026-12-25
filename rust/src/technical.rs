@@ -502,7 +502,7 @@ impl Specialist {
             .collect()
     }
 }
-pub fn train(scale: f64, paths: Vec<std::path::PathBuf>) -> super::Result<()> {
+pub fn train(hard: bool, scale: f64, paths: Vec<std::path::PathBuf>) -> super::Result<()> {
     use serde_json::Value;
     if paths.is_empty() || !paths.len().is_multiple_of(2) {
         return Err("expected LABELS TRACE pairs".into());
@@ -534,18 +534,31 @@ pub fn train(scale: f64, paths: Vec<std::path::PathBuf>) -> super::Result<()> {
             let q = training_query(item["query"].as_str().ok_or("missing query")?);
             let good = features(q, target);
             let k = usize::from(target.domain - 1);
-            for alt in row["urls"].as_array().ok_or("missing urls")? {
+            let mut used = std::collections::HashSet::new();
+            for (rank, alt) in row["urls"]
+                .as_array()
+                .ok_or("missing urls")?
+                .iter()
+                .enumerate()
+            {
                 let u = alt.as_str().ok_or("invalid url")?;
                 let p = page(u);
-                if !negative(&gold, u, target, p) {
+                if !negative(&gold, u, target, p)
+                    || (hard && !used.insert(super::metrics::canonical(u)))
+                {
                     continue;
                 }
                 eligible[k] += 1;
                 let bad = features(q, p);
                 let delta: Weights = std::array::from_fn(|i| good[i] - bad[i]);
-                if dot(delta, weights[k]) < 0.06 {
+                let similar = hard
+                    && (target.ops & p.ops != 0
+                        || target.tags & p.tags != 0
+                        || (target.width > 0 && target.width == p.width));
+                let step = if similar && rank < 3 { 0.004 } else { 0.002 };
+                if dot(delta, weights[k]) < if similar { 0.08 } else { 0.06 } {
                     for (w, x) in weights[k].iter_mut().zip(delta) {
-                        *w = (*w + 0.002 * x).clamp(0., 0.12)
+                        *w = (*w + step * x).clamp(0., 0.12)
                     }
                     counts[k] += 1;
                 }

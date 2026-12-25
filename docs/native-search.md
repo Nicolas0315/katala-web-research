@@ -361,3 +361,11 @@ Set `KWR_RANK25` to the local weights file and leave `KWR_RANK24` unset. The loa
 ### P26 operator experiment
 
 With KWR_RANK25 pointing to a trusted local model, set KWR_RANK26=1 to distinguish standard, reflected and in-place NumPy operations and Rust constant, trait and vector signatures. With compact fusion, the reranking limits are 10–12 slots (14–16 on Rust-heavy lists). Up to two high-scoring specialist matches can join the existing preferred list inside that budget. This heuristic cannot recover a page absent from the initial candidates. Use train-specialists-scaled with the same arguments as train-specialists to apply the 0.4 experimental multiplier in Rust.
+
+### P27 retrieval experiment
+
+Set KWR_RANK27=1 with the neural build to reward agreement in the top 48 of at least two retrieval channels. The first two consensus matches can enter the preferred list. The fusion shortlist uses a maximum of five distinct preferred documents and floors of 12 or 16 under compact or wider specialist settings. The candidate cap remains 64.
+
+Use train-specialists-hard with the same historical label and trace inputs to emphasize similar high-ranked errors and skip duplicate canonical negatives. Supply its output via KWR_RANK25. All P27 changes are opt-in.
+
+The extract-operations INDEX MANIFEST command joins an ordered JSON array of product and URL records to the local JSONL index. It emits bounded excerpts for operation-batches, rejecting duplicate manifest URLs and absent records. Keep selection and final labels separate from tuning.

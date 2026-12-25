@@ -706,13 +706,16 @@ fn main() -> Result<()> {
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
     }
-    if mode == "train-specialists" || mode == "train-specialists-scaled" {
+    if mode == "extract-operations" {
+        return learn::extract_operations(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "train-specialists"
+        || mode == "train-specialists-scaled"
+        || mode == "train-specialists-hard"
+    {
         return technical::train(
-            if mode == "train-specialists-scaled" {
-                0.4
-            } else {
-                1.
-            },
+            mode == "train-specialists-hard",
+            if mode != "train-specialists" { 0.4 } else { 1. },
             args.map(std::path::PathBuf::from).collect(),
         );
     }

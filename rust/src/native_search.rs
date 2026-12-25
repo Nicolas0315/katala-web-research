@@ -517,6 +517,8 @@ impl Index {
         #[cfg(feature = "neural")]
         let mut anchors = Vec::new();
         #[cfg(feature = "neural")]
+        let hybrid = std::env::var("KWR_RANK27").as_deref() == Ok("1");
+        #[cfg(feature = "neural")]
         if let Some(((lexical, (dense, aux), _), bias)) = signals.zip(intent_channel) {
             let intent_scores: Vec<f64> = bias
                 .iter()
@@ -530,6 +532,29 @@ impl Index {
                         .max_by(|&a, &b| ch[a].total_cmp(&ch[b]).then(b.cmp(&a)))
                     {
                         anchors.push(i);
+                    }
+                }
+            }
+            if hybrid {
+                let mut channels: Vec<&[f64]> = vec![&dense, &lexical, &intent_scores];
+                if !aux.is_empty() {
+                    channels.push(&aux);
+                }
+                let agreement = consensus(&score, &channels);
+                for &(i, v) in agreement.iter().take(24) {
+                    score[i] += 0.14 * v;
+                    if let Some(h) = hits.iter_mut().find(|h| h.0 == i) {
+                        h.1 = score[i]
+                    } else {
+                        hits.push((i, score[i]))
+                    }
+                }
+                hits.sort_by(order);
+                if self.retention {
+                    for &(i, _) in agreement.iter().take(2) {
+                        if !anchors.contains(&i) {
+                            anchors.push(i)
+                        }
                     }
                 }
             }
@@ -697,6 +722,13 @@ impl Index {
                     }
                 }
             }
+            if hybrid {
+                anchors.sort_unstable();
+                anchors.dedup();
+                anchors.retain(|i| hits.iter().any(|h| h.0 == *i));
+                anchors.sort_by_key(|i| hits.iter().position(|h| h.0 == *i));
+                anchors.truncate(5);
+            }
             let compact = std::env::var("KWR_COMPACT").as_deref() == Ok("1")
                 && !hits
                     .iter()
@@ -713,10 +745,13 @@ impl Index {
                         if self.rescue {
                             if fusion {
                                 if compact {
-                                    budget.clamp(10, if enhanced { 12 } else { 14 })
+                                    budget.clamp(
+                                        if hybrid { 12 } else { 10 },
+                                        if enhanced { 12 } else { 14 },
+                                    )
                                 } else {
                                     if enhanced {
-                                        budget.clamp(14, 16)
+                                        budget.clamp(if hybrid { 16 } else { 14 }, 16)
                                     } else {
                                         budget.clamp(16, 18)
                                     }
@@ -1478,4 +1513,42 @@ fn opposing_actions_cancel() {
     assert!(action_delta("最小値", "/a/max.html") < 0.);
     assert_eq!(action_delta("最大と最小", "/a/max.html"), 0.);
     assert_eq!(action_delta("右", "/right/copyright.html"), 0.);
+}
+
+#[cfg(any(test, feature = "neural"))]
+fn consensus(scores: &[f64], channels: &[&[f64]]) -> Vec<(usize, f64)> {
+    let mut votes = std::collections::BTreeMap::new();
+    for ch in channels {
+        let mut ids: Vec<_> = ch
+            .iter()
+            .enumerate()
+            .filter(|(i, v)| **v > 0. && scores[*i] > 0.)
+            .map(|(i, _)| i)
+            .collect();
+        let cmp = |a: &usize, b: &usize| ch[*b].total_cmp(&ch[*a]).then(a.cmp(b));
+        if ids.len() > 48 {
+            ids.select_nth_unstable_by(48, cmp);
+            ids.truncate(48)
+        }
+        ids.sort_by(cmp);
+        for (rank, i) in ids.into_iter().enumerate() {
+            let v = votes.entry(i).or_insert((0, 0f64));
+            v.0 += 1;
+            v.1 += 1. / (12 + rank) as f64;
+        }
+    }
+    let mut out: Vec<_> = votes
+        .into_iter()
+        .filter(|(_, v)| v.0 >= 2)
+        .map(|(i, v)| (i, v.1))
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+#[test]
+fn consensus_needs_two_channels() {
+    assert_eq!(
+        consensus(&[1., 1., 0.], &[&[2., 1., 3.], &[0., 1., 3.]]),
+        vec![(1, 1. / 13. + 1. / 12.)]
+    );
 }
