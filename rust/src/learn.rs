@@ -329,3 +329,31 @@ fn same_page_allowed_within_one_label_only() {
     assert_eq!(seen.len(), 1);
     assert!(reserve_pages(&mut seen, &urls).is_err());
 }
+
+pub fn contrasts(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    if paths.is_empty() || !paths.len().is_multiple_of(2) {
+        return Err("contrast-pairs LABELS TRACE ...".into());
+    }
+    let mut out = Vec::new();
+    for pair in paths.chunks_exact(2) {
+        let labels: Vec<Label> = read(&pair[0])?;
+        let rows: Vec<Prediction> = read(&pair[1])?;
+        if labels.is_empty() || rows.is_empty() || !rows.len().is_multiple_of(labels.len()) {
+            return Err("invalid rounds".into());
+        }
+        for (l, r) in labels.iter().zip(rows) {
+            if l.id != r.id {
+                return Err("misaligned labels".into());
+            }
+            let pos = l.gold.first().ok_or("empty gold")?;
+            if let Some(neg) = r.urls.iter().find(|u| !accepted(&l.gold, u)) {
+                out.push([l.query.clone(), pos.clone(), neg.clone()]);
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("no contrasts".into());
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &out)?;
+    Ok(())
+}

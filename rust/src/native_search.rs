@@ -206,7 +206,11 @@ impl Index {
     }
     #[cfg(feature = "neural")]
     pub fn neural(mut self, dir: &Path, cache: &Path) -> Result<Self> {
-        self.models = Some(neural::Models::load(dir, cache, &self.views)?);
+        let mut m = neural::Models::load(dir, cache, &self.views)?;
+        if let Some(p) = std::env::var_os("KWR_CONTRAST") {
+            m.adapt(&self.docs, Path::new(&p))?;
+        }
+        self.models = Some(m);
         Ok(self)
     }
     pub fn search(&self, q: &Value) -> Result<Value> {
@@ -296,6 +300,29 @@ impl Index {
             } else {
                 fuse(&hits, &score, [&aux, &dense, &lexical, &intent_scores])
             };
+        }
+        // Let learned passage evidence rescue a few pages just outside the cutoff.
+        if let Some((model, docs)) = &self.body
+            && hits.len() == 64
+        {
+            let selected = hits.iter().map(|h| h.0).collect::<HashSet<_>>();
+            let mut pool = score
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(id, s)| *s > 0. && !selected.contains(id))
+                .collect::<Vec<_>>();
+            if pool.len() > 24 {
+                pool.select_nth_unstable_by(24, order);
+                pool.truncate(24);
+            }
+            let merit =
+                |(id, s): &(usize, f64)| *s + 0.065 * model.predict(&docs[*id], &keys, intent);
+            let mut tail = hits.split_off(60);
+            tail.extend(pool);
+            let mut ranked = tail.into_iter().map(|h| (merit(&h), h)).collect::<Vec<_>>();
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.0.cmp(&b.1.0)));
+            hits.extend(ranked.into_iter().take(4).map(|x| x.1));
         }
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {

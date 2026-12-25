@@ -585,6 +585,7 @@ mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
 mod projection;
+mod refresh;
 mod shared;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -641,6 +642,12 @@ fn main() -> Result<()> {
     }
     if mode == "enrich" {
         return enrich::run(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "refresh-numpy" {
+        return refresh::run(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "contrast-pairs" {
+        return learn::contrasts(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "fit-body" {
         return body::train(args.map(std::path::PathBuf::from).collect());

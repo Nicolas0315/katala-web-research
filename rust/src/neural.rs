@@ -68,7 +68,15 @@ enum Encoder {
     Ruri(Box<ModernBert>),
     E5(Box<candle_transformers::models::bert::BertModel>),
 }
+type Deferred = (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Vec<String>,
+    std::sync::OnceLock<std::result::Result<Box<Models>, String>>,
+);
 pub struct Models {
+    deferred: Option<Deferred>,
+    weights: Vec<f32>,
     tok: Tokenizer,
     encoder: Encoder,
     reranker: Option<(Tokenizer, Classifier)>,
@@ -108,7 +116,9 @@ impl Models {
         }
         let mut model = Self::single(dir, cache, docs, choice == "e5-small", true)?;
         model.adaptive = choice == "adaptive";
-        if choice == "hybrid" || model.adaptive {
+        if model.adaptive {
+            model.deferred = Some((dir.into(), cache.into(), docs.to_vec(), Default::default()));
+        } else if choice == "hybrid" {
             model.secondary = Some(Box::new(Self::single(dir, cache, docs, true, false)?));
         }
         Ok(model)
@@ -152,6 +162,8 @@ impl Models {
             tok,
             encoder,
             reranker,
+            deferred: None,
+            weights: Vec::new(),
             adaptive: false,
             secondary: None,
             vecs: Vec::with_capacity(docs.len() * hidden),
@@ -199,10 +211,17 @@ impl Models {
         let (dense, aux) = if self.adaptive {
             let first = self.similarities(q)?;
             let extra = if uncertain(&first) {
-                self.secondary
+                {
+                    let (dir, cache, docs, cell) = self.deferred.as_ref().ok_or("missing E5")?;
+                    cell.get_or_init(|| {
+                        Self::single(dir, cache, docs, true, false)
+                            .map(Box::new)
+                            .map_err(|e| e.to_string())
+                    })
                     .as_ref()
-                    .ok_or("missing E5")?
+                    .map_err(Clone::clone)?
                     .similarities(q)?
+                }
             } else {
                 Vec::new()
             };
@@ -231,6 +250,19 @@ impl Models {
             }])?
             .remove(0);
 
+        let mut v = v;
+        if !self.weights.is_empty() {
+            if v.len() != self.weights.len() {
+                return Err("invalid adapter dimension".into());
+            }
+            for (x, w) in v.iter_mut().zip(&self.weights) {
+                *x *= w;
+            }
+            let norm = dot(&v, &v).sqrt().max(1e-8);
+            for x in &mut v {
+                *x /= norm;
+            }
+        }
         let dense: Vec<_> = self
             .vecs
             .chunks_exact(v.len())
@@ -318,4 +350,44 @@ fn dense_margin_gate() {
     assert!(uncertain(&[0.71, 0.2, 0.711]));
     assert!(!uncertain(&[0.2, 0.6]));
     assert!(!uncertain(&[]));
+}
+
+impl Models {
+    pub fn adapt(&mut self, docs: &[(String, String, String)], path: &Path) -> Result<()> {
+        let pairs: Vec<[String; 3]> = serde_json::from_reader(fs::File::open(path)?)?;
+        let ids = docs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| (metrics::canonical(&d.0), i))
+            .collect::<std::collections::HashMap<_, _>>();
+        if pairs.is_empty() {
+            return Err("empty contrast set".into());
+        }
+        for chunk in pairs.chunks(16) {
+            let texts = chunk
+                .iter()
+                .map(|p| format!("検索クエリ: {}", positive(&p[0])))
+                .collect::<Vec<_>>();
+            for (v, p) in self.vectors(&texts)?.iter().zip(chunk) {
+                let offset = |s: &str| {
+                    ids.get(metrics::canonical(s))
+                        .map(|i| i * v.len())
+                        .ok_or("unknown training page")
+                };
+                let a = offset(&p[1])?;
+                let b = offset(&p[2])?;
+                if a == b {
+                    return Err("duplicate contrast".into());
+                }
+                if self.weights.is_empty() {
+                    self.weights = vec![1.; v.len()];
+                }
+                for (i, w) in self.weights.iter_mut().enumerate() {
+                    *w =
+                        (*w + 2.0 * v[i] * (self.vecs[a + i] - self.vecs[b + i])).clamp(0.65, 1.35);
+                }
+            }
+        }
+        Ok(())
+    }
 }
