@@ -190,3 +190,31 @@ is unchanged. The first-place model can reuse cached passage features.
 `kwr-local pool-traces LABELS FIRST SECOND` pools two equal-sized runs
 only when every repeated candidate list, shortlist and result order agrees.
 It computes median and p95 over all requests, not over the two medians.
+
+### P16 calibration and section retrieval
+
+Set KWR_CALIBRATE=1 to reduce context influence on MDN and blend local
+passage predictions at 10% on MDN, 40% on NumPy and 25% elsewhere. If at
+least three of the five leading shortlist entries are MDN Web API pages,
+those entries retain top-five membership but may change order. This can
+also preserve mistakes, so compare with the option off.
+
+KWR_SECTIONS points to a trusted, read-only SQLite snapshot with
+pages(url,content). At index load, the engine extracts sections from
+docs.kernel.org pages already in the corpus using headings ending in ¶.
+English keywords and a small Japanese glossary score headings and body
+terms. The best section can adjust a positive page score and supply a
+snippet. URLs remain page-level. Restart after replacing this secondary
+snapshot. Both options are off by default.
+
+After make-labels and check-split, use `blind-queries LABELS` to emit an
+evaluation file with only id and query for five groups of twenty. Run
+native_trace with this file instead of the answer key. Score the recorded
+trace with the original labels in a separate step. This separates data
+flows but does not enforce filesystem permissions or prevent URL guessing
+from hashed identifiers.
+
+Use `paired-traces LABELS BASE1 BASE2 TEST1 TEST2` with the answer key and
+the two runs of each configuration. The Rust scorer checks round counts
+and prediction stability, then emits pooled metrics and gained/lost IDs
+for candidate recall, top five and first place.
