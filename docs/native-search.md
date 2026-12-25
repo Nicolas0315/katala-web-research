@@ -292,3 +292,26 @@ to its path. Each family with at least 32 within-family pairs gets a 50/50
 blend of global and local weights. Routing uses the candidate URL.
 Legacy flat weight arrays still work. Keep tuning and evaluation data
 out of training. No archive, labels or fitted weights belong in Git.
+
+### P21 section and reranking experiment
+
+With the neural feature enabled, run kwr-local fit-guide INDEX MODELS
+LABELS TRACE [LABELS TRACE ...] and redirect stdout to a local JSON
+file. Use aligned historical traces from the same index. Training takes
+the highest-scoring of up to three same-family incorrect top results
+per positive. It learns per-family score multipliers for a frozen
+Japanese tiny ModernBERT scalar head. It does not fine-tune encoder
+weights. The scalar path uses the CLS output before softmax. A one-label
+softmax gives constant scores. The trainer rejects entirely flat margins.
+
+Set KWR_GUIDE to this file to activate the scalar reranker, learned
+Japanese-to-title terms and kernel reStructuredText underline parsing
+alongside rendered Sphinx headings (KWR_SECTIONS). Without KWR_GUIDE,
+the legacy classifier remains in use. Term associations are limited
+to the kernel section lookup. They may be ambiguous.
+
+Use prompt-batches ITEMS to emit ten-item JSONL authoring requests.
+Generation is external. After make-labels, seal-labels and blind-queries,
+run audit-blind LABELS PROMPTS to enforce five balanced topics, unique
+HTTPS pages, operation-only filtering and exact blinded input, plus
+check-split for historical exclusion. Do not tune on the final traces.

@@ -587,6 +587,7 @@ mod context;
 mod contracts;
 mod crawl_sync;
 mod enrich;
+mod guide;
 mod intent;
 mod learn;
 mod metrics;
@@ -652,6 +653,16 @@ fn main() -> Result<()> {
     }
     if mode == "paired-traces" {
         return metrics::paired(args.map(std::path::PathBuf::from).collect());
+    }
+    #[cfg(feature = "neural")]
+    if mode == "fit-guide" {
+        return guide::fit(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "audit-blind" {
+        return metrics::audit_blind(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "prompt-batches" {
+        return guide::prompts(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "extract-contracts" {
         return contracts::extract(args.next().ok_or("archive")?.into());

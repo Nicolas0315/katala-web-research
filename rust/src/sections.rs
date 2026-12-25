@@ -19,7 +19,12 @@ impl Sections {
         let mut result = Self::default();
         while let Some(r) = rows.next()? {
             if let Some(&id) = ids.get(r.get::<_, String>(0)?.as_str()) {
-                result.add(id, &r.get::<_, String>(1)?);
+                let text = r.get::<_, String>(1)?;
+                if std::env::var_os("KWR_GUIDE").is_some() {
+                    result.add(id, &headings(&text));
+                } else {
+                    result.add(id, &text);
+                }
             }
         }
         Ok(result)
@@ -140,4 +145,36 @@ fn acronym_only_query() {
     s.add(1, "RCU ¶\nGrace periods\nIRQ ¶\nInterrupts");
     assert!(s.matches("RCU")[&1].1.starts_with("RCU"));
     assert!(s.matches("irq")[&1].1.starts_with("IRQ"));
+}
+
+// Convert reStructuredText underlines to the same boundaries as rendered Sphinx.
+fn headings(text: &str) -> String {
+    let mut lines = text.lines().peekable();
+    let mut output = String::new();
+    while let Some(line) = lines.next() {
+        let heading = !line.trim().is_empty()
+            && lines.peek().is_some_and(|next| {
+                let s = next.trim();
+                s.len() >= 3
+                    && b"=-~^+#*".contains(&s.as_bytes()[0])
+                    && s.bytes().all(|c| c == s.as_bytes()[0])
+            });
+        output.push_str(line);
+        if heading {
+            lines.next();
+            output.push_str(" ¶");
+        }
+        output.push('\n');
+    }
+    output
+}
+#[test]
+fn kernel_source_sections() {
+    let mut s = Sections::default();
+    s.add(
+        1,
+        &headings("Chapter\n=======\nintro\nInterrupts\n----------\ninterrupt handler"),
+    );
+    assert_eq!(s.entries.len(), 2);
+    assert!(s.matches("割り込み")[&1].1.starts_with("Interrupts"));
 }
