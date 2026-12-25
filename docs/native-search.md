@@ -288,7 +288,7 @@ Leave it unset for the selected P20 configuration.
 
 Run kwr-local fit-specialists LABELS TRACE [LABELS TRACE ...] with
 audited training data, redirect stdout to a JSON file and set KWR_TOP
-to its path. Each family with at least 32 training pairs gets a 50/50
+to its path. Each family with at least 32 within-family pairs gets a 50/50
 blend of global and local weights. Routing uses the candidate URL.
 Legacy flat weight arrays still work. Keep tuning and evaluation data
 out of training. No archive, labels or fitted weights belong in Git.

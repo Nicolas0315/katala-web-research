@@ -152,7 +152,7 @@ impl Model {
         )
     }
 }
-fn examples(l: &Label, r: &Trace) -> Result<Vec<Features>> {
+fn examples(l: &Label, r: &Trace) -> Result<Vec<(Option<&'static str>, Features)>> {
     if l.id != r.id
         || l.gold.is_empty()
         || r.urls.len() > 5
@@ -174,15 +174,18 @@ fn examples(l: &Label, r: &Trace) -> Result<Vec<Features>> {
                 .ok_or("missing prior")?,
         );
         if learn::accepted(&l.gold, url) {
-            good.push(x)
+            good.push((family(url), x))
         } else {
-            bad.push(x)
+            bad.push((family(url), x))
         }
     }
     let mut pairs = vec![];
-    for a in good {
-        for b in &bad {
-            pairs.push(std::array::from_fn(|i| a[i] - b[i]));
+    for (fa, a) in good {
+        for &(fb, b) in &bad {
+            pairs.push((
+                (fa == fb).then_some(fa),
+                std::array::from_fn(|i| a[i] - b[i]),
+            ));
         }
     }
     Ok(pairs)
@@ -207,14 +210,12 @@ pub fn train(grouped: bool, paths: Vec<PathBuf>) -> Result<()> {
             return Err("invalid rounds".into());
         }
         for (l, r) in labels.iter().zip(rows) {
-            let samples = examples(l, &r)?;
-            if grouped {
-                groups
-                    .entry(family(&l.gold[0]).into())
-                    .or_default()
-                    .extend_from_slice(&samples);
+            for (key, pair) in examples(l, &r)? {
+                if grouped && let Some(k) = key {
+                    groups.entry(k.into()).or_default().push(pair);
+                }
+                pairs.push(pair);
             }
-            pairs.extend(samples);
         }
     }
     if pairs.is_empty() {
@@ -338,4 +339,27 @@ fn route_by_page() {
     let m = Model([0.; 5], Groups::from([("numpy".into(), [1.; 5])]));
     assert!(m.score("平均", "https://numpy.org/mean", 0, 0) > 0.);
     assert_eq!(m.score("平均", "https://numpy.org.example/mean", 0, 0), 0.);
+}
+
+#[test]
+fn mixed_pairs_only_train_global() {
+    let urls = vec![
+        "https://numpy.org/a".to_owned(),
+        "https://doc.rust-lang.org/b".to_owned(),
+        "https://numpy.org/c".to_owned(),
+    ];
+    let l = Label {
+        id: "x".into(),
+        query: "平均".into(),
+        gold: vec![urls[0].clone()],
+    };
+    let r = Trace {
+        id: "x".into(),
+        urls: urls.clone(),
+        shortlist: urls,
+    };
+    let p = examples(&l, &r).unwrap();
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[0].0, None);
+    assert_eq!(p[1].0, Some("numpy"));
 }
