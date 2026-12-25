@@ -128,7 +128,9 @@ impl Channel {
         {
             if let Some(ws) = self.contrasts.get(&k) {
                 for (t, v) in ws {
-                    *deltas.entry(t).or_insert(0.) += v.signum();
+                    if *v != 0. {
+                        *deltas.entry(t).or_insert(0.) += v.signum();
+                    }
                 }
             }
         }
@@ -187,4 +189,19 @@ fn independent_terms_and_contrast() {
     let mut h = [(0, 0.), (1, 0.)];
     c.rank("追加", &mut h);
     assert!(h[0].1 > h[1].1);
+}
+
+#[test]
+fn cancelled_contrast_is_neutral() {
+    let mut c = Channel::default();
+    let a = "https://example.org/alpha";
+    let b = "https://example.org/bravo";
+    c.add(a, "", "");
+    c.train(vec![
+        ["query".into(), a.into(), b.into()],
+        ["query".into(), b.into(), a.into()],
+    ]);
+    let mut hits = [(0, 1.)];
+    c.rank("query", &mut hits);
+    assert_eq!(hits[0].1, 1.);
 }
