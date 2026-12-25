@@ -651,6 +651,9 @@ fn main() -> Result<()> {
     if mode == "paired-traces" {
         return metrics::paired(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "summary-md" {
+        return metrics::summary(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "seal-labels" {
         return metrics::seal(args.map(std::path::PathBuf::from).collect());
     }

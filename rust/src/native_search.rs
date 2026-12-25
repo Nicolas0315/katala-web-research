@@ -303,6 +303,7 @@ impl Index {
         }
         let mut score = vec![0.; self.docs.len()];
         let goal = positive(raw);
+        let fusion = std::env::var("KWR_FUSION").as_deref() == Ok("1");
         let mut keys = tokens(&goal);
         keys.sort();
         keys.dedup();
@@ -604,7 +605,11 @@ impl Index {
                     &mut hits,
                     if self.context.is_some() {
                         if self.rescue {
-                            budget.clamp(12, 16)
+                            if fusion {
+                                budget.clamp(16, 18)
+                            } else {
+                                budget.clamp(12, 16)
+                            }
                         } else {
                             budget.clamp(9, 13)
                         }
@@ -631,6 +636,11 @@ impl Index {
         } else {
             Vec::new()
         };
+        let prior: Vec<_> = hits
+            .iter()
+            .take(if fusion { 8 } else { 0 })
+            .map(|x| x.0)
+            .collect();
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
@@ -675,6 +685,15 @@ impl Index {
         if self.rescue {
             for (id, s) in &mut hits {
                 *s += 0.004 * affinity(*id);
+            }
+            hits.sort_by(order);
+        }
+        if fusion {
+            for (id, score) in &mut hits {
+                if let Some(rank) = prior.iter().position(|i| i == id) {
+                    *score += 0.024 / (2 + rank) as f64;
+                }
+                *score += action_delta(&goal, &self.docs[*id].0);
             }
             hits.sort_by(order);
         }
@@ -1268,4 +1287,45 @@ fn api_tokens_ignore_struct_prefix() {
     assert!(!api_token("request", "eq"));
     assert!(api_token("HTMLAudioElement", "audio"));
     assert!(api_token("getUserMedia", "media"));
+}
+fn action_delta(query: &str, url: &str) -> f64 {
+    let page = url
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let pairs = [
+        ("追加", "add", "remove"),
+        ("削除", "remove", "add"),
+        ("開始", "start", "stop"),
+        ("停止", "stop", "start"),
+        ("最大", "max", "min"),
+        ("最小", "min", "max"),
+        ("左", "left", "right"),
+        ("右", "right", "left"),
+        ("開く", "open", "close"),
+        ("閉じ", "close", "open"),
+        ("書き込", "write", "read"),
+        ("読み込", "read", "write"),
+        ("有効", "enable", "disable"),
+        ("無効", "disable", "enable"),
+    ];
+    let mut delta: i32 = 0;
+    for (cue, yes, no) in pairs {
+        if query.contains(cue) {
+            let matches = |s: &str| {
+                page.split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|t| t == s)
+            };
+            delta += i32::from(matches(yes)) - i32::from(matches(no));
+        }
+    }
+    f64::from(delta.clamp(-1, 1)) * 0.018
+}
+#[test]
+fn opposing_actions_cancel() {
+    assert!(action_delta("最大値", "/a/max.html") > 0.);
+    assert!(action_delta("最小値", "/a/max.html") < 0.);
+    assert_eq!(action_delta("最大と最小", "/a/max.html"), 0.);
+    assert_eq!(action_delta("右", "/right/copyright.html"), 0.);
 }
