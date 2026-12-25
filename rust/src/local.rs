@@ -592,6 +592,7 @@ mod metrics;
 mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
+mod pairwise;
 mod projection;
 mod refresh;
 mod sections;
@@ -650,6 +651,12 @@ fn main() -> Result<()> {
     }
     if mode == "paired-traces" {
         return metrics::paired(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-top" {
+        return pairwise::train(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "domains-md" {
+        return metrics::domains(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "summary-md" {
         return metrics::summary(args.map(std::path::PathBuf::from).collect());

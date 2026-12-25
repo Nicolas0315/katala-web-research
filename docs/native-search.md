@@ -256,3 +256,21 @@ Run kwr-local summary-md LABELS FIRST SECOND to render the pooled
 metrics for two equal-length traces in Markdown. Use the same prompt
 order in both traces and reverse the order of the tested binaries.
 Report timings after warm-up separately from startup and generation.
+
+### P19 preference experiment
+
+Use kwr-local fit-top LABELS TRACE [LABELS TRACE ...] to train a
+five-feature logistic preference model from audited top-five traces.
+The trainer counts repeated rounds once and ignores questions with
+no positive/negative pair. Keep evaluation labels out of training.
+Set KWR_TOP to the resulting JSON file to opt in. Unset it for P18.
+
+The experiment scores Japanese cues on up to 128 preliminary matches
+before the 64-candidate cutoff. It uses MDN API event and return hints
+from paths and short extracts, plus CSS and NumPy vocabulary. The
+return hints are heuristic, not parsed type declarations. The final
+stage blends pairwise scores on the top five with the existing ranking.
+
+Run kwr-local domains-md LABELS BASE1 BASE2 TEST1 TEST2 to render a
+per-topic Markdown comparison. Each trace pair must have equal round
+counts, identical query order and stable predictions.
