@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    top: Option<pairwise::Model>,
     context: Option<context::Context>,
     rescue: bool,
     calibrated: bool,
@@ -211,6 +212,9 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            top: std::env::var_os("KWR_TOP")
+                .map(|p| pairwise::Model::load(p.into()))
+                .transpose()?,
             context: std::env::var_os("KWR_CONTEXT")
                 .map(|p| context::Context::load(p.into()))
                 .transpose()?,
@@ -422,6 +426,23 @@ impl Index {
                 if *s > 0. {
                     *s += 0.012 * x * context_weight(self.calibrated, &self.hosts[i]);
                 }
+            }
+        }
+        if self.top.is_some() {
+            let mut ids: Vec<_> = score
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| **v > 0.)
+                .map(|(i, _)| i)
+                .collect();
+            if ids.len() > 128 {
+                ids.select_nth_unstable_by(128, |a, b| {
+                    score[*b].total_cmp(&score[*a]).then(a.cmp(b))
+                });
+                ids.truncate(128);
+            }
+            for i in ids {
+                score[i] += 0.006 * pairwise::cues(&goal, &self.docs[i].0);
             }
         }
         let intent = intent::Goal::parse(&goal);
@@ -694,6 +715,21 @@ impl Index {
                     *score += 0.024 / (2 + rank) as f64;
                 }
                 *score += action_delta(&goal, &self.docs[*id].0);
+            }
+            hits.sort_by(order);
+        }
+        if let Some(top) = &self.top {
+            for (i, (id, s)) in hits.iter_mut().enumerate() {
+                let url = &self.docs[*id].0;
+                let pre = shortlist
+                    .iter()
+                    .position(|x| *x == url)
+                    .unwrap_or(shortlist.len());
+                *s += 0.006 * pairwise::cues(&goal, url);
+                *s += 0.012 * pairwise::return_hint(&goal, url, &self.docs[*id].2);
+                if i < 5 {
+                    *s += 0.004 * top.score(&goal, url, i, pre);
+                }
             }
             hits.sort_by(order);
         }
@@ -1261,7 +1297,7 @@ fn api_alias_group_counts_once() {
     assert!(api_cues("色を変える").is_empty());
 }
 
-fn api_token(path: &str, word: &str) -> bool {
+pub(super) fn api_token(path: &str, word: &str) -> bool {
     path.split(|c: char| !c.is_ascii_alphanumeric())
         .any(|token| {
             let bytes = token.as_bytes();

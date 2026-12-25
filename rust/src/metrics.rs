@@ -379,3 +379,36 @@ pub fn summary(paths: Vec<std::path::PathBuf>) -> Result<()> {
     );
     Ok(())
 }
+
+pub fn domains(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, a, b, c, d] = paths.as_slice() else {
+        return Err("domains-md LABELS BASE1 BASE2 TEST1 TEST2".into());
+    };
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let base = pool_report(&labels, a, b)?;
+    let trial = pool_report(&labels, c, d)?;
+    if base["calls"] != trial["calls"] {
+        return Err("unequal trial counts".into());
+    }
+    println!(
+        "|分野|問数|候補|再評価|上位5|首位|上位5の増減|首位の増減|\n|---|---:|---:|---:|---:|---:|---:|---:|"
+    );
+    for (topic, t) in trial["topics"].as_object().ok_or("topics")? {
+        let delta = |key: &str| {
+            t[key].as_i64().unwrap_or_default()
+                - base["topics"][topic][key].as_i64().unwrap_or_default()
+        };
+        println!(
+            "|{}|{}|{}|{}|{}|{}|{:+}|{:+}|",
+            topic.replace(['|', '\n', '\r'], " "),
+            t["questions"],
+            t["candidate"],
+            t["shortlist"],
+            t["hit5"],
+            t["hit1"],
+            delta("hit5"),
+            delta("hit1")
+        );
+    }
+    Ok(())
+}
