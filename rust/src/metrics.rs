@@ -327,7 +327,12 @@ pub fn seal(paths: Vec<std::path::PathBuf>) -> Result<()> {
         return Err("seal-labels LABELS".into());
     };
     let mut rows: Vec<Value> = serde_json::from_reader(std::fs::File::open(input)?)?;
-    blind_rows(&rows)?;
+    seal_rows(&mut rows)?;
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}
+fn seal_rows(rows: &mut [Value]) -> Result<()> {
+    blind_rows(rows)?;
     use sha2::{Digest, Sha256};
     rows.sort_by_cached_key(|r| Sha256::digest(r["query"].as_str().unwrap_or_default().as_bytes()));
     for (i, row) in rows.iter_mut().enumerate() {
@@ -338,6 +343,17 @@ pub fn seal(paths: Vec<std::path::PathBuf>) -> Result<()> {
         }
         row["id"] = json!(format!("q{:03}", i + 1));
     }
-    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
     Ok(())
+}
+#[test]
+fn sealed_ids_are_stable() {
+    let mut rows:Vec<_>=(0..100).map(|i|json!({"id":format!("url{i}"),"query":format!("query{i}"),"topic":format!("{}",i/20),"gold":["url"]})).collect();
+    let mut other = rows.clone();
+    other.reverse();
+    seal_rows(&mut rows).unwrap();
+    seal_rows(&mut other).unwrap();
+    assert_eq!(rows, other);
+    assert_eq!(rows[0]["id"], "q001");
+    rows[1]["gold"] = json!([]);
+    assert!(seal_rows(&mut rows).is_err());
 }

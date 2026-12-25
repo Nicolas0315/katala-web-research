@@ -127,7 +127,7 @@ struct Row {
     id: String,
     urls: Vec<String>,
     #[serde(default)]
-    shortlist: Vec<String>,
+    shortlist: Option<Vec<String>>,
 }
 pub fn train(hard: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
@@ -189,12 +189,13 @@ pub fn train(hard: bool, paths: Vec<PathBuf>) -> Result<()> {
             };
             let good = get(&l.gold[0])?;
             let missed = !r.urls.iter().any(|u| learn::accepted(&l.gold, u));
-            let early = !r.shortlist.iter().any(|u| learn::accepted(&l.gold, u));
-            if hard && r.shortlist.is_empty() && !r.urls.is_empty() {
+            let shortlist = r.audited(hard)?;
+            let early = !shortlist.iter().any(|u| learn::accepted(&l.gold, u));
+            if hard && shortlist.is_empty() && !r.urls.is_empty() {
                 return Err("missing shortlist".into());
             }
             let negatives = if hard && missed && early {
-                &r.shortlist
+                shortlist
             } else {
                 &r.urls
             };
@@ -254,4 +255,25 @@ fn mixed_case_query_matches_lowercase_title() {
     let f = c.features("MaskedArrayのサイズを取得したい");
     assert_eq!(f, c.features("maskedarrayのサイズを取得したい"));
     assert!(f[0][3] > f[1][3] && f[1][4] > 0.);
+}
+
+impl Row {
+    fn audited(&self, hard: bool) -> Result<&[String]> {
+        match self.shortlist.as_deref() {
+            Some(v) => Ok(v),
+            None if hard => Err("missing shortlist".into()),
+            None => Ok(&[]),
+        }
+    }
+}
+#[test]
+fn optional_trace_shortlist() {
+    for row in [
+        json!({"id":"x","urls":[]}),
+        json!({"id":"x","urls":[],"shortlist":null}),
+    ] {
+        let r: Row = serde_json::from_value(row).unwrap();
+        assert!(r.audited(false).is_ok());
+        assert!(r.audited(true).is_err());
+    }
 }

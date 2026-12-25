@@ -409,8 +409,7 @@ impl Index {
                 .rsplit('/')
                 .take(2)
                 .collect::<Vec<_>>()
-                .join("/")
-                .to_ascii_lowercase();
+                .join("/");
             api.iter()
                 .filter(|group| group.split('|').any(|word| api_token(&path, word)))
                 .count() as f64
@@ -1245,11 +1244,28 @@ fn api_alias_group_counts_once() {
 
 fn api_token(path: &str, word: &str) -> bool {
     path.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|token| token == word)
+        .any(|token| {
+            let bytes = token.as_bytes();
+            let mut start = 0;
+            for i in 1..bytes.len() {
+                if bytes[i].is_ascii_uppercase()
+                    && (bytes[i - 1].is_ascii_lowercase()
+                        || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase))
+                {
+                    if token[start..i].eq_ignore_ascii_case(word) {
+                        return true;
+                    }
+                    start = i;
+                }
+            }
+            token[start..].eq_ignore_ascii_case(word)
+        })
 }
 #[test]
 fn api_tokens_ignore_struct_prefix() {
     assert!(!api_token("struct.vec.html", "str"));
     assert!(api_token("primitive.str.html", "str"));
     assert!(!api_token("request", "eq"));
+    assert!(api_token("HTMLAudioElement", "audio"));
+    assert!(api_token("getUserMedia", "media"));
 }
