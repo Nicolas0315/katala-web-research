@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    sqlite_terms: bool,
     first: Option<body::Model>,
     domain_recovery: bool,
     passage_rescue: bool,
@@ -94,7 +95,7 @@ impl Index {
         field(title, 2.);
         field(parsed.path(), 0.5);
         field(body, 1.);
-        if matches!(parsed.host_str(), Some("sqlite.org" | "www.sqlite.org")) {
+        if self.sqlite_terms && matches!(parsed.host_str(), Some("sqlite.org" | "www.sqlite.org")) {
             field(&title.replace('_', " "), 2.0);
             field(
                 &body.chars().take(650).collect::<String>().replace('_', " "),
@@ -185,6 +186,7 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            sqlite_terms: std::env::var("KWR_SQLITE_TERMS").as_deref() == Ok("1"),
             domain_recovery: std::env::var("KWR_DOMAIN_RECOVERY").as_deref() == Ok("1"),
             ..Self::default()
         };
@@ -266,6 +268,9 @@ impl Index {
         keys.dedup();
         let mut lexical_keys = keys.clone();
         lexical_keys.extend(expand_terms(&goal));
+        if self.sqlite_terms {
+            lexical_keys.extend(sqlite_expansions(&goal));
+        }
         lexical_keys.sort();
         lexical_keys.dedup();
         for key in &lexical_keys {
@@ -397,7 +402,10 @@ impl Index {
                 *s += 0.0003 * support[*id].min(90.);
             }
             hits.sort_by(order);
-            hits.truncate(rerank_budget(&hits));
+            hits.truncate(rerank_budget(
+                &hits,
+                std::env::var("KWR_WIDE_RERANK").as_deref() == Ok("1"),
+            ));
         }
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
@@ -538,8 +546,8 @@ fn independent_channels_rescue_candidates() {
     }
 }
 
-#[cfg(feature = "neural")]
-fn rerank_budget(hits: &[(usize, f64)]) -> usize {
+#[cfg(any(test, feature = "neural"))]
+fn rerank_budget(hits: &[(usize, f64)], wide: bool) -> usize {
     // Preserve the fifth-place tie group even when the winner is clear.
     if hits.len() <= 5 {
         return hits.len();
@@ -549,8 +557,8 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
     let close = hits
         .iter()
         .skip(5)
-        .take(11)
-        .take_while(|x| boundary - x.1 <= 0.024)
+        .take(if wide { 11 } else { 9 })
+        .take_while(|x| boundary - x.1 <= if wide { 0.024 } else { 0.017 })
         .count();
     let floor = if lead > 0.08 {
         5
@@ -559,17 +567,20 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
     } else {
         6
     };
-    (5 + close).max(floor + 2).min(hits.len())
+    (5 + close)
+        .max(if wide { floor + 2 } else { floor })
+        .min(hits.len())
 }
-#[cfg(all(test, feature = "neural"))]
 #[test]
 fn bounded_fifth_place_ties() {
     let mut h = vec![(0, 0.4); 64];
     h[0].1 = 1.;
-    assert_eq!(rerank_budget(&h), 16);
+    assert_eq!(rerank_budget(&h, false), 14);
+    assert_eq!(rerank_budget(&h, true), 16);
     h[5..].fill((0, 0.1));
-    assert_eq!(rerank_budget(&h), 7);
-    assert_eq!(rerank_budget(&[]), 0);
+    assert_eq!(rerank_budget(&h, false), 5);
+    assert_eq!(rerank_budget(&h, true), 7);
+    assert_eq!(rerank_budget(&[], true), 0);
 }
 
 fn signature(body: &str) -> String {
@@ -595,7 +606,7 @@ fn contract_sections() {
     assert!(signature("plain").is_empty());
 }
 
-fn expand_terms(q: &str) -> Vec<String> {
+fn sqlite_expansions(q: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (jp, en) in [
         ("書き込み先行", "wal journal"),
@@ -608,6 +619,16 @@ fn expand_terms(q: &str) -> Vec<String> {
         ("巻き戻", "rollback"),
         ("読み取り専用", "readonly"),
         ("排他", "lock"),
+    ] {
+        if q.contains(jp) {
+            out.extend(tokens(en));
+        }
+    }
+    out
+}
+fn expand_terms(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (jp, en) in [
         ("配列", "array"),
         ("次元", "dimension shape"),
         ("軸", "axis"),
@@ -643,6 +664,8 @@ fn expand_terms(q: &str) -> Vec<String> {
 }
 #[test]
 fn bilingual_terms() {
+    assert!(expand_terms("問い合わせ").is_empty());
+    assert!(sqlite_expansions("問い合わせ").contains(&"query".to_string()));
     assert!(expand_terms("配列の軸").contains(&"axis".to_string()));
     assert!(expand_terms("ほか").is_empty());
 }

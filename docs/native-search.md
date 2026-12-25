@@ -108,7 +108,9 @@ On systems with /bin/ps, KWR_PROFILE=1 samples the child processes every 300 ms 
 
 ## First-place reranking and CSV evaluation
 
-SQLite reference pages now index underscore-separated identifiers as words. The Japanese query expansions cover statements, column values, connection modes and journaling. Use a corpus containing the relevant API references.
+Set KWR_WIDE_RERANK=1 to try a wider neural reranking budget (7–16 instead of 5–14 when enough candidates exist). Compare latency and first-place accuracy separately from the other options.
+
+With KWR_SQLITE_TERMS=1, SQLite reference pages index underscore-separated identifiers as words. This also expands Japanese queries across the whole index. The expansions cover statements, column values, connection modes and journaling. Use a corpus containing the relevant API references.
 
 Run `kwr-local fit-first rows.jsonl previous-labels.json previous-trace.json > first.json` on historical data. For each incorrect winner this trains a pairwise comparison against the first accepted URL. Set KWR_FIRST to this file to reorder only the five finalists. The model is optional. Do not reuse these labels to estimate generalization.
 
