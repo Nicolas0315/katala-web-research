@@ -490,3 +490,37 @@ class EnrichmentTests(unittest.TestCase):
             pages = [{"url": api + name} for name in ("Event/Event", "Node/example_event")]
             self.assertGreater(*roles("イベントを自分で作りたい", "developer.mozilla.org", pages))
             self.assertEqual(roles("イベントを自分で作りたい", "docs.docker.com", pages), [0.0, 0.0])
+
+
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "requires numpy")
+class ProjectionPipeTests(unittest.TestCase):
+    def test_drain_reply_before_next_row(self):
+        from types import SimpleNamespace
+
+        with patch.object(sys, "path", [str(HERE), *sys.path]):
+            import projection
+
+        pipe = SimpleNamespace(stdin=SimpleNamespace(fileno=lambda: 1), stdout=SimpleNamespace(fileno=lambda: 2))
+        pending = bytearray()
+
+        def ready(readers, writers, errors, timeout):
+            if pending:
+                self.assertIn(pipe.stdout, readers)
+                return readers, [], []
+            return [], writers, []
+
+        def write(fd, data):
+            pending.extend(data[:2])
+            return len(pending)
+
+        def read(fd, size):
+            result = bytes(pending)
+            pending.clear()
+            return result
+
+        with (
+            patch.object(projection.select, "select", ready),
+            patch.object(projection.os, "write", write),
+            patch.object(projection.os, "read", read),
+        ):
+            self.assertEqual(projection.Projection._exchange(pipe, b"abcd", size=4), b"abcd")

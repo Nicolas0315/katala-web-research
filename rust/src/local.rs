@@ -101,8 +101,13 @@ static CONDITIONAL: LazyLock<Regex> = LazyLock::new(|| {
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("クレート.*(?:公開|ビルド|登録|配布)|パッケージの依存関係|依存関係.*(?:バージョン|パッケージ|クレート)|依存パッケージ|依存先の版|ワークスペース|マニフェスト|パッケージ.*(?:公開|配布|登録|ビルド)|ビルドスクリプト|ビルドプロファイル|ロックファイル|レジストリ.*(?:パッケージ|認証)").unwrap()
 });
+static BOOK_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?:新版|新しい版|旧版)の(?:本|書籍|章)|入門書|旧版の章").unwrap());
 static EDITION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new("エディション|言語の版を移行|新しい版|旧版から|次の版への移行").unwrap()
+    Regex::new(
+        "エディション|言語の版を移行|新しい版|旧版から|互換性.*移行|移行.*互換性|次の版への移行",
+    )
+    .unwrap()
 });
 static STYLE_GUIDE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("整形規則|整形スタイル|字下げ|インデント|改行位置").unwrap());
@@ -110,6 +115,8 @@ static STYLE_GUIDE: LazyLock<Regex> =
 fn manual_prior(query: &str) -> &'static str {
     if CONDITIONAL.is_match(query) {
         "/rust-by-example/"
+    } else if BOOK_ROUTE.is_match(query) {
+        "/book/"
     } else if EDITION.is_match(query) {
         "/edition-guide/"
     } else if STYLE_GUIDE.is_match(query) {
@@ -251,7 +258,7 @@ fn rank(m: &Value) -> Result<Value> {
             + 0.88 / (1.0 + i as f64 * 0.18)
             + 0.05 * overlap.min(8) as f64;
         let url = h["url"].as_str().unwrap_or_default();
-        let bonus = if url.contains("/book/") {
+        let bonus = if url.contains("/book/") && manual != "/book/" {
             chapter_evidence(
                 h,
                 practice,
@@ -589,8 +596,11 @@ mod shared;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;
-    if mode == "project" {
-        projection::run(args.next().ok_or("missing weights")?)?;
+    if mode == "project" || mode == "project-batch" {
+        projection::run(
+            args.next().ok_or("missing weights")?,
+            mode == "project-batch",
+        )?;
         return Ok(());
     }
     let lines = io::stdin().lock().lines();
@@ -869,4 +879,14 @@ fn chapter_prior_tracks_evidence() {
     );
     assert_eq!(chapter_evidence(&leader, false, true), 0.);
     assert_eq!(chapter_evidence(&json!({}), false, false), 0.);
+}
+
+#[test]
+fn separate_manual_editions() {
+    assert_eq!(manual_prior("新版の書籍で目次を引く"), "/book/");
+    assert_eq!(manual_prior("次の版への移行"), "/edition-guide/");
+    assert_eq!(
+        manual_prior(&positive("入門書ではなく言語の版を移行")),
+        "/edition-guide/"
+    );
 }
