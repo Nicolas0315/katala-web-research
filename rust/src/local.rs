@@ -596,6 +596,7 @@ mod native_search;
 #[cfg(feature = "neural")]
 mod neural;
 mod pairwise;
+mod parallel_search;
 mod projection;
 mod python_pages;
 mod refresh;
@@ -743,6 +744,12 @@ fn main() -> Result<()> {
     }
     if mode == "enrich" {
         return enrich::run(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "mine-errors" {
+        return parallel_search::mine(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "command-docs" {
+        return refresh::command_docs(args.next().ok_or("manifest")?.into());
     }
     if mode == "fetch-numpy" {
         return refresh::fetch(args.map(std::path::PathBuf::from).collect());

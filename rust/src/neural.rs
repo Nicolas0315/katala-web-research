@@ -76,6 +76,7 @@ type Deferred = (
 );
 pub struct Models {
     deferred: Option<Deferred>,
+    directions: Vec<(Vec<f32>, Vec<f32>)>,
     weights: Vec<f32>,
     tok: Tokenizer,
     encoder: Encoder,
@@ -173,6 +174,7 @@ impl Models {
             encoder,
             reranker,
             deferred: None,
+            directions: Vec::new(),
             weights: Vec::new(),
             adaptive: false,
             secondary: None,
@@ -279,6 +281,20 @@ impl Models {
         let v = self.vectors(&[self.query_text(q)])?.remove(0);
 
         let mut v = v;
+        if !self.directions.is_empty() {
+            let mut top: Vec<_> = self
+                .directions
+                .iter()
+                .map(|(key, delta)| (dot(key, &v), delta))
+                .collect();
+            top.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (sim, delta) in top.into_iter().take(4) {
+                let weight = 0.12 * (sim - 0.55).max(0.);
+                for (x, d) in v.iter_mut().zip(delta) {
+                    *x += weight * d;
+                }
+            }
+        }
         if !self.weights.is_empty() {
             if v.len() != self.weights.len() {
                 return Err("invalid adapter dimension".into());
@@ -416,6 +432,13 @@ impl Models {
                 let b = offset(&p[2])?;
                 if a == b {
                     return Err("duplicate contrast".into());
+                }
+                if std::env::var("KWR_RANK30").as_deref() == Ok("1") && self.directions.len() < 2048
+                {
+                    let delta = (0..v.len())
+                        .map(|i| self.vecs[a + i] - self.vecs[b + i])
+                        .collect();
+                    self.directions.push((v.clone(), delta));
                 }
                 if self.weights.is_empty() {
                     self.weights = vec![1.; v.len()];
