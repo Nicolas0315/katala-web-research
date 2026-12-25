@@ -115,3 +115,24 @@ With KWR_SQLITE_TERMS=1, SQLite reference pages index underscore-separated ident
 Run `kwr-local fit-first rows.jsonl previous-labels.json previous-trace.json > first.json` on historical data. For each incorrect winner this trains a pairwise comparison against the first accepted URL. Set KWR_FIRST to this file to reorder only the five finalists. The model is optional. Do not reuse these labels to estimate generalization.
 
 Run `kwr-local rank-csv labels.json trace.json` to export candidate, shortlist and final position in label order. Position and question numbers are one-based. Missing positions are empty. Use score-trace to distinguish unaudited shortlists. Use latency-csv for individual requests and compare-traces for multiple runs.
+
+### P12 local experiments
+
+* Use `enrich OUTPUT INPUT TSV...` with reviewed SQLite Japanese hints, then
+  `fit-index-intent INDEX >intent.json` to train a route classifier. Counts
+  are rebalanced by inverse square root of class mass with a 5x cap.
+* `fit-domains INDEX LABELS TRACE [LABELS TRACE ...] >domains.json` trains
+  host models on tuning runs only. Set KWR_DOMAINS to this file alongside
+  KWR_BODY_MODEL. Matching hosts get 25% local and 75% global passage
+  prediction. Unseen hosts retain the global prediction.
+* `make-labels CANDIDATES INDEX` reads a pre-screened ordered JSON array of
+  id, topic, query and url objects. It selects twenty items per topic for
+  five topics. Check language and intent manually and run check-split against
+  every training and development set before collecting final traces.
+* On Unix, start `serve-local INDEX` with an immutable JSONL snapshot.
+  Give each trusted local MCP client the command `kwr-local bridge PATH`
+  with the printed socket path. Four threads share the index. The bridge
+  forwards newline-delimited requests up to 64 KiB, one socket per request,
+  and drops notifications. Restart and reconnect after replacing the index.
+  A forced shutdown may leave a private temporary directory behind.
+  This lexical smoke test is separate from native-shared neural latency.

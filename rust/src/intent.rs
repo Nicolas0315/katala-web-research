@@ -207,3 +207,45 @@ fn condition_and_operation_break_similar_page_ties() {
         assert!(goal.affinity(Goal::parse(good)) > goal.affinity(Goal::parse(other)));
     }
 }
+
+pub fn fit_index(path: &std::path::Path) -> Result<()> {
+    let mut rows = Vec::new();
+    for line in BufReader::new(std::fs::File::open(path)?).lines() {
+        let doc: Value = serde_json::from_str(&line?)?;
+        let Some(doc) = native_search::snapshot_doc(&doc) else {
+            continue;
+        };
+        let Some(url) = doc["url"].as_str() else {
+            continue;
+        };
+        let Some(terms) = doc["intents"].as_array() else {
+            continue;
+        };
+        if let Some(q) = terms
+            .iter()
+            .rev()
+            .filter_map(Value::as_str)
+            .find(|s| s.chars().any(|c| ('ぁ'..='ん').contains(&c)))
+        {
+            rows.push(Example {
+                query: q.to_owned(),
+                url: url.to_owned(),
+            });
+        }
+    }
+    let mut model = Model::train(rows)?;
+    let mut totals = vec![0.; model.domains.len()];
+    for row in model.counts.values() {
+        for (&i, &n) in row {
+            totals[i] += n as f64;
+        }
+    }
+    let high = totals.iter().copied().fold(1., f64::max);
+    for row in model.counts.values_mut() {
+        for (i, n) in row {
+            *n = (*n as f64 * (high / totals[*i]).sqrt().min(5.)).round() as usize;
+        }
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &model)?;
+    Ok(())
+}
