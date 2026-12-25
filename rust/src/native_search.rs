@@ -222,10 +222,13 @@ impl Index {
         let mut score = vec![0.; self.docs.len()];
         let goal = positive(raw);
         let mut keys = tokens(&goal);
-        keys.extend(expand_terms(&goal));
         keys.sort();
         keys.dedup();
-        for key in &keys {
+        let mut lexical_keys = keys.clone();
+        lexical_keys.extend(expand_terms(&goal));
+        lexical_keys.sort();
+        lexical_keys.dedup();
+        for key in &lexical_keys {
             if let Some(list) = self.postings.get(key) {
                 let idf = ((self.docs.len() as f64 + 1.) / (list.len() as f64 + 0.5)).ln();
                 for &(i, w) in list {
