@@ -478,6 +478,7 @@ pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
         Ok(serde_json::from_reader(std::fs::File::open(file)?)?)
     };
     let mut counts = [0; 2];
+    let mut eligible = [0usize; 2];
     for pair in paths.chunks_exact(2) {
         let trace = read(&pair[1])?;
         let mut seen = std::collections::HashSet::new();
@@ -490,20 +491,22 @@ pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
                 .iter()
                 .find(|r| r["id"] == id)
                 .ok_or("missing trace")?;
-            let url = item["gold"][0].as_str().ok_or("missing gold")?;
+            let gold: Vec<String> = serde_json::from_value(item["gold"].clone())?;
+            let url = gold.first().ok_or("missing gold")?;
             let target = page(url);
             if target.domain == 0 {
                 continue;
             }
-            let q = query(item["query"].as_str().ok_or("missing query")?);
+            let q = training_query(item["query"].as_str().ok_or("missing query")?);
             let good = features(q, target);
             let k = usize::from(target.domain - 1);
             for alt in row["urls"].as_array().ok_or("missing urls")? {
                 let u = alt.as_str().ok_or("invalid url")?;
                 let p = page(u);
-                if u == url || p.domain != target.domain {
+                if !negative(&gold, u, target, p) {
                     continue;
                 }
+                eligible[k] += 1;
                 let bad = features(q, p);
                 let delta: Weights = std::array::from_fn(|i| good[i] - bad[i]);
                 if dot(delta, weights[k]) < 0.06 {
@@ -515,12 +518,33 @@ pub fn train(paths: Vec<std::path::PathBuf>) -> super::Result<()> {
             }
         }
     }
-    if counts.contains(&0) {
+    if eligible.contains(&0) {
         return Err("missing domain pairs".into());
     }
-    eprintln!("pair updates {counts:?}");
+    eprintln!("eligible {eligible:?}; pair updates {counts:?}");
     println!("{}", serde_json::to_string(&weights)?);
     Ok(())
+}
+
+fn training_query(raw: &str) -> Signature {
+    query(&super::positive(raw))
+}
+fn negative(gold: &[String], url: &str, target: Signature, candidate: Signature) -> bool {
+    candidate.domain == target.domain && !super::learn::accepted(gold, url)
+}
+#[test]
+fn training_ignores_alternate_answers_and_exclusions() {
+    let q = training_query("符号なしではなく符号付き十六ビット整数");
+    assert_eq!(q.kind, b'i');
+    let gold = vec![
+        "https://doc.rust-lang.org/primitive.i16.html".to_owned(),
+        "https://doc.rust-lang.org/primitive.i32.html".to_owned(),
+    ];
+    let correct = page(&gold[0]);
+    let alt = format!("{}#usage", gold[1]);
+    assert!(!negative(&gold, &alt, correct, page(&alt)));
+    let wrong = "https://doc.rust-lang.org/primitive.u32.html";
+    assert!(negative(&gold, wrong, correct, page(wrong)));
 }
 #[test]
 fn distinguishes_masks_constants_and_reverse_ops() {
