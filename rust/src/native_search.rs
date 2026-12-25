@@ -805,11 +805,7 @@ impl Index {
         hits.truncate(5);
         #[cfg(feature = "neural")]
         let used_xlm = if let Some(model) = &self.models {
-            let used = model.resolve_tie(&goal, &self.views, &mut hits)?;
-            if used {
-                hits.sort_by(order);
-            }
-            used
+            model.resolve_tie(&goal, &self.views, &mut hits)?
         } else {
             false
         };

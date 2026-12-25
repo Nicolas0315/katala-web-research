@@ -552,8 +552,7 @@ impl Models {
             return Err("invalid multilingual logits".into());
         }
         let change = 0.0015 * f64::from((scores[0] - scores[1]).tanh());
-        hits[0].1 += change;
-        hits[1].1 -= change;
+        order_pair(hits, change);
         Ok(true)
     }
 }
@@ -562,4 +561,19 @@ fn selective_only_for_close_leaders() {
     assert!(!close_leaders(&[(1, 1.)]));
     assert!(!close_leaders(&[(1, 1.), (2, 0.95)]));
     assert!(close_leaders(&[(1, 1.), (2, 0.999)]));
+}
+
+// The second model decides only which document occupies each leading slot.
+// Preserve calibrated scores at the boundary with unscored documents.
+fn order_pair(hits: &mut [(usize, f64)], change: f64) {
+    if hits[1].1 - change > hits[0].1 + change {
+        let (a, b) = hits.split_at_mut(1);
+        std::mem::swap(&mut a[0].0, &mut b[0].0);
+    }
+}
+#[test]
+fn tie_cannot_promote_unscored_third() {
+    let mut hits = [(1, 1.0), (2, 0.9999), (3, 0.9998)];
+    order_pair(&mut hits, -0.0014);
+    assert_eq!(hits, [(2, 1.0), (1, 0.9999), (3, 0.9998)]);
 }
