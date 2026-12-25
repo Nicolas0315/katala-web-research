@@ -388,6 +388,9 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
     let mut urls = BTreeSet::new();
     for line in BufReader::new(File::open(corpus)?).lines() {
         let doc: Value = serde_json::from_str(&line?)?;
+        let Some(doc) = native_search::snapshot_doc(&doc) else {
+            continue;
+        };
         if let Some(u) = doc["url"].as_str() {
             urls.insert(u.to_owned());
         }

@@ -85,6 +85,9 @@ pub fn train(by_domain: bool, first: bool, paths: Vec<PathBuf>) -> Result<()> {
     let mut docs = HashMap::new();
     for line in BufReader::new(File::open(&paths[0])?).lines() {
         let r: Value = serde_json::from_str(&line?)?;
+        let Some(r) = native_search::snapshot_doc(&r) else {
+            continue;
+        };
         let u = r["url"].as_str().ok_or("missing URL")?;
         let text = r["content"]
             .as_str()

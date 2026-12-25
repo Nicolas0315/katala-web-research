@@ -212,6 +212,9 @@ pub fn fit_index(path: &std::path::Path) -> Result<()> {
     let mut rows = Vec::new();
     for line in BufReader::new(std::fs::File::open(path)?).lines() {
         let doc: Value = serde_json::from_str(&line?)?;
+        let Some(doc) = native_search::snapshot_doc(&doc) else {
+            continue;
+        };
         let Some(url) = doc["url"].as_str() else {
             continue;
         };

@@ -41,24 +41,39 @@ pub fn tokens(s: &str) -> Vec<String> {
     }
     out
 }
+pub fn snapshot_doc(row: &Value) -> Option<&Value> {
+    if matches!(
+        row["outcome"].as_str(),
+        Some("error" | "duplicate" | "summary")
+    ) || row["ok"] == false
+    {
+        return None;
+    }
+    let d = row.get("doc").unwrap_or(row);
+    let meta = &d["meta"];
+    if meta["noindex"] == true
+        || meta["status"]
+            .as_u64()
+            .is_some_and(|n| !(200..300).contains(&n))
+    {
+        return None;
+    }
+    Some(d)
+}
+
+#[test]
+fn snapshot_formats() {
+    let d = json!({"url":"https://example.org","intents":["指定して保存する"]});
+    assert_eq!(snapshot_doc(&d), Some(&d));
+    assert_eq!(snapshot_doc(&json!({"outcome":"ok","doc":d})), Some(&d));
+    assert!(snapshot_doc(&json!({"outcome":"error","doc":d})).is_none());
+    assert!(snapshot_doc(&json!({"doc":{"meta":{"noindex":true}}})).is_none());
+}
 impl Index {
     fn add(&mut self, row: Value) -> Result<()> {
-        if matches!(
-            row["outcome"].as_str(),
-            Some("error" | "duplicate" | "summary")
-        ) || row["ok"] == false
-        {
+        let Some(d) = snapshot_doc(&row) else {
             return Ok(());
-        }
-        let d = row.get("doc").unwrap_or(&row);
-        let meta = &d["meta"];
-        if meta["noindex"] == true
-            || meta["status"]
-                .as_u64()
-                .is_some_and(|n| !(200..300).contains(&n))
-        {
-            return Ok(());
-        }
+        };
         let url = d["url"].as_str().ok_or("missing URL")?;
         let parsed = url::Url::parse(url)?;
         if !matches!(parsed.scheme(), "http" | "https")
@@ -69,7 +84,7 @@ impl Index {
         }
         let title = d["title"]
             .as_str()
-            .or_else(|| meta["title"].as_str())
+            .or_else(|| d["meta"]["title"].as_str())
             .unwrap_or(url);
         let body = d["content"]
             .as_str()
