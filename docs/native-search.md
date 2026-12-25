@@ -98,7 +98,9 @@ Adaptive mode now loads E5 once on the first ambiguous request. That request can
 
 ## P10 evaluation and retrieval
 
-For Python, React and NumPy the index adds a cleaned opening passage and tokenized path. A Japanese object cue can boost one of these hosts. Conflicting cues abstain. No documents are excluded by this rule. Rebuild embeddings before measuring warm queries. For the recovery configuration keep KWR_CONTRAST and use the earlier validated KWR_BODY_MODEL file. The model choice is explicit and no weights are embedded.
+Set `KWR_DOMAIN_RECOVERY=1` before loading the index to enable experimental domain weighting, embedding text changes and query boosts together. The default preserves the previous ranking path. The native trace driver forwards this setting. Compare Hit@1, MRR and latency on the same held-out questions and keep a separate embedding cache for each setting.
+
+With this option, for Python, React and NumPy the index adds a cleaned opening passage and tokenized path. A Japanese object cue can boost one of these hosts. Conflicting cues abstain. No documents are excluded by this rule. Rebuild embeddings before measuring warm queries. For the recovery configuration keep KWR_CONTRAST and use the earlier validated KWR_BODY_MODEL file. The model choice is explicit and no weights are embedded.
 
 Run `kwr-local fetch-numpy rows.jsonl snapshots` before refresh-numpy to download missing short-page snapshots. Only HTTPS NumPy documentation HTML paths are accepted. Redirects are disabled. Existing snapshots are kept. Use a fresh directory for a full refresh. The command stops on HTTP or content errors and does not replace the input file.
 
