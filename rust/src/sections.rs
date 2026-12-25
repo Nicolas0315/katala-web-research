@@ -97,7 +97,7 @@ impl Sections {
             words
                 .iter()
                 .map(String::as_str)
-                .filter(|w| w.is_ascii() && w.len() >= 4),
+                .filter(|w| w.is_ascii() && w.len() >= 3),
         );
         let mut sums = HashMap::<usize, f64>::new();
         for k in keys {
@@ -133,4 +133,11 @@ fn selects_specific_section() {
             .starts_with("Boot interrupts")
     );
     assert!(s.matches("画像を描く").is_empty());
+}
+#[test]
+fn acronym_only_query() {
+    let mut s = Sections::default();
+    s.add(1, "RCU ¶\nGrace periods\nIRQ ¶\nInterrupts");
+    assert!(s.matches("RCU")[&1].1.starts_with("RCU"));
+    assert!(s.matches("irq")[&1].1.starts_with("IRQ"));
 }
