@@ -92,6 +92,18 @@ impl Index {
         field(title, 2.);
         field(parsed.path(), 0.5);
         field(body, 1.);
+        let host = parsed.host_str().unwrap_or_default();
+        if matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org") {
+            let intro = clean_intro(body);
+            field(&intro, 2.2);
+            let words = parsed
+                .path()
+                .split(['/', '.', '_', '-'])
+                .filter(|s| s.len() > 2)
+                .collect::<Vec<_>>()
+                .join(" ");
+            field(&words, 1.6);
+        }
         if matches!(parsed.host_str(), Some("www.postgresql.jp" | "numpy.org")) {
             let terms = parsed
                 .path()
@@ -146,9 +158,14 @@ impl Index {
             .take(3)
             .collect::<Vec<_>>()
             .join(" ");
+        let intro = if matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org") {
+            clean_intro(body)
+        } else {
+            body.chars().take(150).collect()
+        };
         self.views.push(format!(
             "検索文書: {goals} {title} {}",
-            body.chars().take(150).collect::<String>()
+            intro.chars().take(220).collect::<String>()
         ));
         self.goals.push(intent::Goal::parse(&self.views[id]));
         self.docs
@@ -254,6 +271,13 @@ impl Index {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
                 if *s > 0. && h == domain {
                     *s += 0.04 * margin
+                }
+            }
+        }
+        if let Some(domain) = target_domain(&goal) {
+            for (s, h) in score.iter_mut().zip(&self.hosts) {
+                if *s > 0. && h == domain {
+                    *s += 0.045;
                 }
             }
         }
@@ -625,4 +649,69 @@ fn passage_rescue_requires_opt_in() -> Result<()> {
     index.passage_rescue = true;
     assert_eq!(index.search(&query)?["results"][0]["title"], "other");
     Ok(())
+}
+fn clean_intro(body: &str) -> String {
+    let text = body
+        .chars()
+        .take(1200)
+        .collect::<String>()
+        .replace("Copy page Copy", "")
+        .replace("API Reference", "")
+        .replace("このページのソースコード", "")
+        .replace("¶", " ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+fn target_domain(q: &str) -> Option<&'static str> {
+    let groups = [
+        (
+            "numpy.org",
+            &[
+                "配列",
+                "行列",
+                "次元",
+                "軸",
+                "乱数",
+                "分布",
+                "要素ごと",
+                "標準偏差",
+                "数値計算",
+            ][..],
+        ),
+        (
+            "ja.react.dev",
+            &[
+                "コンポーネント",
+                "画面部品",
+                "再描画",
+                "フック",
+                "親から子",
+                "状態管理",
+                "レンダー",
+            ][..],
+        ),
+        (
+            "docs.python.org",
+            &[
+                "モジュール",
+                "インタプリタ",
+                "標準ライブラリ",
+                "辞書型",
+                "タプル",
+                "組み込み関数",
+                "仮想環境",
+                "例外処理",
+            ][..],
+        ),
+    ];
+    let mut matches = groups
+        .into_iter()
+        .filter(|(_, words)| words.iter().any(|w| q.contains(w)));
+    let (host, _) = matches.next()?;
+    matches.next().is_none().then_some(host)
+}
+#[test]
+fn ambiguous_domains_abstain() {
+    assert_eq!(target_domain("配列の軸"), Some("numpy.org"));
+    assert_eq!(target_domain("モジュールで配列を扱う"), None);
+    assert_eq!(target_domain("書き出し"), None);
 }

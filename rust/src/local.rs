@@ -637,6 +637,9 @@ fn main() -> Result<()> {
     if mode == "audit-index" {
         return native_search::audit(args.next().ok_or("index")?.as_ref());
     }
+    if mode == "compare-traces" {
+        return metrics::compare(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "score-trace" || mode == "latency-csv" {
         return metrics::run(
             mode == "latency-csv",
@@ -652,6 +655,9 @@ fn main() -> Result<()> {
     }
     if mode == "enrich" {
         return enrich::run(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fetch-numpy" {
+        return refresh::fetch(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "refresh-numpy" {
         return refresh::run(args.map(std::path::PathBuf::from).collect());

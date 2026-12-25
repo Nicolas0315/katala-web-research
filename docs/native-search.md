@@ -95,3 +95,11 @@ Use `kwr-local refresh-numpy input.jsonl snapshots rebuilt.jsonl` for flat rows.
 Run `kwr-local contrast-pairs labels.json trace.json > pairs.json` with historical training data only. Additional label/trace pairs are accepted. Set KWR_CONTRAST to the resulting local file to fit bounded diagonal weights for primary query embeddings at startup. The encoder weights are frozen. Do not publish queries or traces. With KWR_BODY_MODEL configured, set KWR_PASSAGE_RESCUE=1 before loading the index to reconsider four of 64 candidate slots using up to 24 additional pages. This experiment is off by default. Compare ranking quality and latency on the same held-out queries before enabling it.
 
 Adaptive mode now loads E5 once on the first ambiguous request. That request can be slow. Concurrent callers wait for initialization and a load failure requires restart. Keep models and cache paths stable. The score-trace output includes MRR@5 and counts of missing candidates and pre-reranking losses.
+
+## P10 evaluation and retrieval
+
+For Python, React and NumPy the index adds a cleaned opening passage and tokenized path. A Japanese object cue can boost one of these hosts. Conflicting cues abstain. No documents are excluded by this rule. Rebuild embeddings before measuring warm queries. For the recovery configuration keep KWR_CONTRAST and use the earlier validated KWR_BODY_MODEL file. The model choice is explicit and no weights are embedded.
+
+Run `kwr-local fetch-numpy rows.jsonl snapshots` before refresh-numpy to download missing short-page snapshots. Only HTTPS NumPy documentation HTML paths are accepted. Redirects are disabled. Existing snapshots are kept. Use a fresh directory for a full refresh. The command stops on HTTP or content errors and does not replace the input file.
+
+On systems with /bin/ps, KWR_PROFILE=1 samples the child processes every 300 ms and includes the final sample in sampled_peak_kib. A short spike can be missed. Run `kwr-local compare-traces labels.json run1.json run1.profile run2.json run2.profile` to produce an array of per-run metrics in argument order. Provide the matching profile from each trace invocation. The command checks call counts but cannot detect switched profiles with equal lengths.

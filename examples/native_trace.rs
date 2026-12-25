@@ -94,6 +94,38 @@ fn main() -> Result<()> {
         let reader = BufReader::new(child.stdout.take().ok_or_else(bad)?);
         clients.push(Client(child, reader));
     }
+    let profile = std::env::var_os("KWR_PROFILE").is_some();
+    let (stop, rx) = std::sync::mpsc::channel::<()>();
+    let ids = clients
+        .iter()
+        .map(|c| c.0.id().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let monitor = profile.then(|| {
+        std::thread::spawn(move || -> Result<u64> {
+            let mut peak = 0;
+            loop {
+                let sample = Command::new("/bin/ps")
+                    .args(["-o", "rss=", "-p", &ids])
+                    .output()?;
+                if !sample.status.success() {
+                    return Err(bad());
+                }
+                let mut current = 0;
+                for n in String::from_utf8_lossy(&sample.stdout).split_whitespace() {
+                    current += n.parse::<u64>().map_err(|_| bad())?;
+                }
+                peak = peak.max(current);
+                if !matches!(
+                    rx.recv_timeout(std::time::Duration::from_millis(300)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            }
+            Ok(peak)
+        })
+    });
     for c in &mut clients {
         c.call(warm.first().ok_or_else(bad)?)?;
     }
@@ -148,7 +180,9 @@ fn main() -> Result<()> {
             Ok(())
         })?;
     }
-    if std::env::var_os("KWR_PROFILE").is_some() {
+    if let Some(worker) = monitor {
+        drop(stop);
+        let peak = worker.join().map_err(|_| bad())??;
         let mut total = 0u64;
         for c in &clients {
             let out = Command::new("/bin/ps")
@@ -165,7 +199,7 @@ fn main() -> Result<()> {
         let used = secondary_calls(&rows);
         eprintln!(
             "{}",
-            json!({"final_rss_kib":total,"secondary_calls":used,"calls":rows.len()})
+            json!({"sampled_peak_kib":peak.max(total),"final_rss_kib":total,"secondary_calls":used,"calls":rows.len()})
         );
     }
     serde_json::to_writer(std::io::stdout().lock(), &rows)?;
