@@ -74,7 +74,7 @@ One stdio client can multiplex four requests with distinct JSON-RPC IDs. Match r
 
 ## Conditional ranking and trace diagnostics
 
-A match on an object together with an operation or constraint receives an extra soft score. This includes array axes, missing values, backup and restoration. Neural reranking uses the first two scores to set a floor of 7, 8 or 10 entries. Candidates within 0.024 of fifth place can expand the batch up to 16 entries, even for a clear winner.
+A match on an object together with an operation or constraint receives an extra soft score. This includes array axes, missing values, backup and restoration. Neural reranking uses the first two scores to set a floor of 5, 6 or 8 entries. Candidates within 0.017 of fifth place can expand the batch up to 14 entries. With `KWR_WIDE_RERANK=1`, the floors are 7, 8 or 10, the tolerance is 0.024 and the cap is 16.
 
 The score-trace JSON includes ranks in label order. Each entry records the first matching candidate, shortlist and final rank (one-based, null if absent or unaudited). Fragment variants are treated as the same page. Use the aggregate shortlist field to check whether that stage was audited.
 
