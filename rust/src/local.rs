@@ -587,6 +587,7 @@ mod context;
 mod contracts;
 mod crawl_sync;
 mod enrich;
+mod evidence;
 mod guide;
 mod intent;
 mod learn;
@@ -705,6 +706,9 @@ fn main() -> Result<()> {
     }
     if mode == "expand" {
         return crawl_sync::expand(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "select-sources" {
+        return learn::select_sources(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "extract-operations" {
         return learn::extract_operations(args.map(std::path::PathBuf::from).collect());

@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    evidence: evidence::Evidence,
     specialist: technical::Specialist,
     tech: technical::Tags,
     python: python_pages::Pages,
@@ -210,6 +211,9 @@ impl Index {
             "検索文書: {goals} {title} {}",
             intro.chars().take(220).collect::<String>()
         ));
+        if std::env::var("KWR_RANK28").as_deref() == Ok("1") {
+            self.evidence.add(title, body);
+        }
         self.goals.push(intent::Goal::parse(&self.views[id]));
         self.docs
             .push((url.into(), title.into(), body.chars().take(360).collect()));
@@ -636,6 +640,7 @@ impl Index {
             hits.sort_by(order);
             retain_evidence(&mut hits, 64, &preferred);
         }
+        self.evidence.apply(&goal, &mut hits);
         self.tech.apply(&goal, &mut hits);
         let enhanced = std::env::var("KWR_RANK26").as_deref() == Ok("1");
         let bonuses = self.specialist.bonuses(enhanced, &goal, &hits);
@@ -881,7 +886,19 @@ impl Index {
         hits.truncate(5);
         #[cfg(feature = "neural")]
         let used_xlm = if let Some(model) = &self.models {
-            model.resolve_tie(&goal, &self.views, &mut hits)?
+            let related = hits.len() >= 2
+                && !self.evidence.views.is_empty()
+                && self.hosts[hits[0].0] == self.hosts[hits[1].0];
+            model.resolve_tie(
+                &goal,
+                if related {
+                    &self.evidence.views
+                } else {
+                    &self.views
+                },
+                &mut hits,
+                related,
+            )?
         } else {
             false
         };

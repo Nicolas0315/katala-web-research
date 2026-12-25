@@ -271,7 +271,7 @@ fn blind_rows(rows: &[Value]) -> Result<Vec<Value>> {
         *topics.entry(topic).or_insert(0) += 1;
         out.push(json!({"id":id,"query":q}));
     }
-    if topics.len() != 5 || topics.values().any(|&n| n != 20) {
+    if !matches!(topics.len(), 5 | 10) || topics.values().any(|&n| n * topics.len() != 100) {
         return Err("unbalanced evaluation set".into());
     }
     Ok(out)
@@ -281,6 +281,12 @@ fn blind_omits_gold_and_topic() {
     let mut rows=(0..100).map(|i|json!({"id":i.to_string(),"query":format!("操作{i}"),"topic":(i/20).to_string(),"gold":["url"]})).collect::<Vec<_>>();
     let out = blind_rows(&rows).unwrap();
     assert_eq!(out[0], json!({"id":"0","query":"操作0"}));
+    for (i, r) in rows.iter_mut().enumerate() {
+        r["topic"] = json!((i / 10).to_string());
+    }
+    assert!(blind_rows(&rows).is_ok());
+    rows[0]["topic"] = json!("1");
+    assert!(blind_rows(&rows).is_err());
     rows.pop();
     assert!(blind_rows(&rows).is_err());
 }

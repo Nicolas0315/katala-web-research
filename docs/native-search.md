@@ -369,3 +369,9 @@ Set KWR_RANK27=1 with the neural build to reward agreement in the top 48 of at l
 Use train-specialists-hard with the same historical label and trace inputs to emphasize similar high-ranked errors and skip duplicate canonical negatives. Supply its output via KWR_RANK25. All P27 changes are opt-in.
 
 The extract-operations INDEX MANIFEST command joins an ordered JSON array of product and URL records to the local JSONL index. It emits bounded excerpts for operation-batches, rejecting duplicate manifest URLs and absent records. Keep selection and final labels separate from tuning.
+
+### P28 evidence experiment
+
+KWR_RANK28=1 extracts bounded argument, result and example text from available document bodies. It scores Japanese object, action and constraint cues against page signatures. With KWR_SELECTIVE=1 same-host leaders within 0.012 use these excerpts in the multilingual tie breaker. Other hosts use the existing 0.002 threshold. A shared host does not guarantee similar APIs.
+
+Use select-sources INDEX RULES EXCLUDED_URLS to produce an ordered manifest for extract-operations. RULES is a JSON array of [topic, URL prefix, maximum count] triples. Earlier prefixes take priority. EXCLUDED_URLS is a JSON array of prior page URLs. Fragment variants are excluded together. Supply locale aliases separately. The command selects by a deterministic URL digest and reports availability. Verify page status and run check-split before evaluation. Balanced labels support five groups of twenty or ten groups of ten.

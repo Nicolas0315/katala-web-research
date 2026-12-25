@@ -535,11 +535,14 @@ impl Models {
         q: &str,
         views: &[String],
         hits: &mut [(usize, f64)],
+        related: bool,
     ) -> Result<bool> {
         let Some((tok, model)) = &self.selective else {
             return Ok(false);
         };
-        if !close_leaders(hits) {
+        if !close_leaders(hits)
+            && !(related && hits.len() >= 2 && (hits[0].1 - hits[1].1).abs() < 0.012)
+        {
             return Ok(false);
         }
         let batch_rows = hits[..2]
@@ -551,7 +554,8 @@ impl Models {
         if scores.len() != 2 || scores.iter().any(|x| !x.is_finite()) {
             return Err("invalid multilingual logits".into());
         }
-        let change = 0.0015 * f64::from((scores[0] - scores[1]).tanh());
+        let change =
+            (if related { 0.007 } else { 0.0015 }) * f64::from((scores[0] - scores[1]).tanh());
         order_pair(hits, change);
         Ok(true)
     }
