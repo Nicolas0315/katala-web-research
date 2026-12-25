@@ -602,6 +602,7 @@ mod sections;
 mod shared;
 #[cfg(unix)]
 mod socket;
+mod technical;
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next().ok_or("expected sections or mcp")?;

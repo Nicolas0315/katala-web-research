@@ -83,6 +83,7 @@ pub struct Models {
     vecs: Vec<f32>,
     adaptive: bool,
     secondary: Option<Box<Models>>,
+    selective: Option<(Tokenizer, Classifier)>,
 }
 impl Models {
     fn vectors(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
@@ -153,19 +154,7 @@ impl Models {
             )
         };
         let reranker = if primary && std::env::var("KWR_XLM").as_deref() == Ok("1") {
-            let dir = dir.join("mmarco-mMiniLMv2-L12-H384-v1");
-            let mut tok =
-                Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
-            tok.with_truncation(Some(tokenizers::TruncationParams {
-                max_length: 32,
-                ..Default::default()
-            }))
-            .map_err(|e| e.to_string())?;
-            let config = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
-            let tensors =
-                candle_core::safetensors::load(dir.join("model.safetensors"), &Device::Cpu)?;
-            let vb = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
-            Some((tok,Classifier::Multilingual(Box::new(candle_transformers::models::xlm_roberta::XLMRobertaForSequenceClassification::new(1,&config,vb)?))))
+            Some(multilingual(dir)?)
         } else if primary {
             let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
             Some((
@@ -187,6 +176,14 @@ impl Models {
             weights: Vec::new(),
             adaptive: false,
             secondary: None,
+            selective: if primary && std::env::var("KWR_SELECTIVE").as_deref() == Ok("1") {
+                if std::env::var("KWR_XLM").as_deref() == Ok("1") {
+                    return Err("choose one multilingual mode".into());
+                }
+                Some(multilingual(dir)?)
+            } else {
+                None
+            },
             vecs: Vec::with_capacity(docs.len() * hidden),
         };
         fs::create_dir_all(cache)?;
@@ -507,4 +504,76 @@ impl Classifier {
                 .apply(&model.output),
         }
     }
+}
+
+fn multilingual(dir: &Path) -> Result<(Tokenizer, Classifier)> {
+    let dir = dir.join("mmarco-mMiniLMv2-L12-H384-v1");
+    let mut tok = Tokenizer::from_file(dir.join("tokenizer.json")).map_err(|e| e.to_string())?;
+    tok.with_truncation(Some(tokenizers::TruncationParams {
+        max_length: 32,
+        ..Default::default()
+    }))
+    .map_err(|e| e.to_string())?;
+    let config = serde_json::from_slice(&fs::read(dir.join("config.json"))?)?;
+    let tensors = candle_core::safetensors::load(dir.join("model.safetensors"), &Device::Cpu)?;
+    let vb = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
+    Ok((
+        tok,
+        Classifier::Multilingual(Box::new(
+            candle_transformers::models::xlm_roberta::XLMRobertaForSequenceClassification::new(
+                1, &config, vb,
+            )?,
+        )),
+    ))
+}
+fn close_leaders(hits: &[(usize, f64)]) -> bool {
+    hits.len() >= 2 && (hits[0].1 - hits[1].1).abs() < 0.002
+}
+impl Models {
+    pub fn resolve_tie(
+        &self,
+        q: &str,
+        views: &[String],
+        hits: &mut [(usize, f64)],
+    ) -> Result<bool> {
+        let Some((tok, model)) = &self.selective else {
+            return Ok(false);
+        };
+        if !close_leaders(hits) {
+            return Ok(false);
+        }
+        let batch_rows = hits[..2]
+            .iter()
+            .map(|(i, _)| (q, Some(views[*i].as_str())))
+            .collect::<Vec<_>>();
+        let (x, m) = batch(tok, &batch_rows, 32)?;
+        let scores = model.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
+        if scores.len() != 2 || scores.iter().any(|x| !x.is_finite()) {
+            return Err("invalid multilingual logits".into());
+        }
+        let change = 0.0015 * f64::from((scores[0] - scores[1]).tanh());
+        order_pair(hits, change);
+        Ok(true)
+    }
+}
+#[test]
+fn selective_only_for_close_leaders() {
+    assert!(!close_leaders(&[(1, 1.)]));
+    assert!(!close_leaders(&[(1, 1.), (2, 0.95)]));
+    assert!(close_leaders(&[(1, 1.), (2, 0.999)]));
+}
+
+// The second model decides only which document occupies each leading slot.
+// Preserve calibrated scores at the boundary with unscored documents.
+fn order_pair(hits: &mut [(usize, f64)], change: f64) {
+    if hits[1].1 - change > hits[0].1 + change {
+        let (a, b) = hits.split_at_mut(1);
+        std::mem::swap(&mut a[0].0, &mut b[0].0);
+    }
+}
+#[test]
+fn tie_cannot_promote_unscored_third() {
+    let mut hits = [(1, 1.0), (2, 0.9999), (3, 0.9998)];
+    order_pair(&mut hits, -0.0014);
+    assert_eq!(hits, [(2, 1.0), (1, 0.9999), (3, 0.9998)]);
 }

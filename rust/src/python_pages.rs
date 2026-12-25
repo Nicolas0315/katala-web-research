@@ -14,8 +14,8 @@ impl Pages {
             .map(|(i, d)| (d.0.as_str(), i))
             .collect::<HashMap<_, _>>();
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut stmt=db.prepare("SELECT url,content FROM pages WHERE url LIKE 'https://docs.python.org/%' AND content IS NOT NULL ORDER BY url")?;
-        let mut rows = stmt.query([])?;
+        let mut stmt=db.prepare("SELECT url,content FROM pages WHERE (url LIKE 'https://docs.python.org/%' OR (?1 AND url LIKE 'https://docs.djangoproject.com/%')) AND content IS NOT NULL ORDER BY url")?;
+        let mut rows = stmt.query([std::env::var("KWR_DJANGO").as_deref() == Ok("1")])?;
         let mut pages = Self::default();
         while let Some(r) = rows.next()? {
             if let Some(&id) = ids.get(r.get::<_, String>(0)?.as_str()) {

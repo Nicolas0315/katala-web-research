@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    tech: technical::Tags,
     python: python_pages::Pages,
     contracts: contracts::Sparse,
     top: Option<pairwise::Model>,
@@ -295,6 +296,9 @@ impl Index {
         }
         if let Some(path) = std::env::var_os("KWR_PYTHON_PAGES") {
             idx.python = python_pages::Pages::load(path.into(), &idx.docs)?;
+        }
+        if std::env::var("KWR_TECH").as_deref() == Ok("1") {
+            idx.tech = technical::Tags::new(&idx.docs);
         }
         Ok(idx)
     }
@@ -603,6 +607,8 @@ impl Index {
             hits.sort_by(order);
             retain_evidence(&mut hits, 64, &preferred);
         }
+        self.tech.apply(&goal, &mut hits);
+        hits.sort_by(order);
         let candidates: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         if let Some((model, docs)) = &self.body {
             for (id, s) in &mut hits {
@@ -662,6 +668,11 @@ impl Index {
                     anchors.push(*id);
                 }
             }
+            let compact = std::env::var("KWR_COMPACT").as_deref() == Ok("1")
+                && !hits
+                    .iter()
+                    .take(5)
+                    .any(|(i, _)| self.hosts[*i] == "doc.rust-lang.org");
             let budget = rerank_budget(
                 &hits,
                 std::env::var("KWR_WIDE_RERANK").as_deref() == Ok("1"),
@@ -672,7 +683,11 @@ impl Index {
                     if self.context.is_some() {
                         if self.rescue {
                             if fusion {
-                                budget.clamp(16, 18)
+                                if compact {
+                                    budget.clamp(10, 14)
+                                } else {
+                                    budget.clamp(16, 18)
+                                }
                             } else {
                                 budget.clamp(12, 16)
                             }
@@ -788,6 +803,12 @@ impl Index {
             retain_evidence(&mut hits, 5, &protected);
         }
         hits.truncate(5);
+        #[cfg(feature = "neural")]
+        let used_xlm = if let Some(model) = &self.models {
+            model.resolve_tie(&goal, &self.views, &mut hits)?
+        } else {
+            false
+        };
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
  use sha2::{Sha256,Digest};
  let (url,title,lead)=&self.docs[id];
@@ -812,6 +833,7 @@ impl Index {
             #[cfg(feature = "neural")]
             {
                 response["secondary_e5"] = json!(used_e5);
+                response["selective_xlm"] = json!(used_xlm);
             }
             response["candidates"] = json!(candidates);
         }

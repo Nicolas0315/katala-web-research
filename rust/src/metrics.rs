@@ -10,6 +10,7 @@ struct Label {
 }
 #[derive(Deserialize)]
 struct Row {
+    selective_xlm: Option<bool>,
     id: String,
     ms: f64,
     urls: Vec<String>,
@@ -117,6 +118,7 @@ fn detects_lost_candidate_and_bad_trace() {
         gold: vec!["a#section".into()],
     }];
     let mut rs = [Row {
+        selective_xlm: None,
         id: "q".into(),
         urls: vec![],
         ms: 3.,
@@ -141,6 +143,7 @@ fn first_matching_rank_handles_multiple_answers() {
         gold: vec!["a".into(), "b#part".into()],
     };
     let r = Row {
+        selective_xlm: None,
         id: "one".into(),
         ms: 1.,
         urls: vec!["b".into()],
@@ -232,7 +235,10 @@ fn pool_report(
         return Err("unbalanced timing runs".into());
     }
     rows.extend(more);
-    evaluate(labels, &rows)
+    let mut result = evaluate(labels, &rows)?;
+    let calls: Option<usize> = rows.iter().map(|r| r.selective_xlm.map(usize::from)).sum();
+    result["selective_xlm_calls"] = json!(calls);
+    Ok(result)
 }
 
 // Materialize only query identifiers and text for a separate trace runner.

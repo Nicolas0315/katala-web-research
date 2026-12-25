@@ -464,23 +464,28 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
 // Join answers by a digest of the source URL, never by model output position.
 pub fn join_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
     use sha2::{Digest, Sha256};
-    let [items, answers, statuses] = paths.as_slice() else {
+    let [items, answers @ .., statuses] = paths.as_slice() else {
         return Err("join-operations ITEMS ANSWERS HTTP_STATUS".into());
     };
     let source: Vec<Value> = read(items)?;
+    if answers.is_empty() {
+        return Err("missing answers".into());
+    }
     let mut responses = BTreeMap::new();
-    for line in BufReader::new(File::open(answers)?).lines() {
-        let line = line?;
-        let Some((key, q)) = line.trim().split_once(char::is_whitespace) else {
-            continue;
-        };
-        if key.len() == 10
-            && key.bytes().all(|c| c.is_ascii_hexdigit())
-            && responses
-                .insert(key.to_owned(), q.trim().to_owned())
-                .is_some()
-        {
-            return Err("duplicate response key".into());
+    for file in answers {
+        for line in BufReader::new(File::open(file)?).lines() {
+            let line = line?;
+            let Some((key, q)) = line.trim().split_once(char::is_whitespace) else {
+                continue;
+            };
+            if key.len() == 10
+                && key.bytes().all(|c| c.is_ascii_hexdigit())
+                && responses
+                    .insert(key.to_owned(), q.trim().to_owned())
+                    .is_some()
+            {
+                return Err("duplicate response key".into());
+            }
         }
     }
     let mut ok = BTreeSet::new();
