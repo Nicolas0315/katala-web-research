@@ -240,3 +240,19 @@ blind-queries on that sealed answer key. The stable query-based sort and
 ordinal IDs remove source URL digests and topic blocks from the runner
 input. Use the sealed key for check-split and scoring. Separate runner
 input is not an OS sandbox.
+
+### P18 ranking experiment
+
+Set KWR_FUSION=1 with the P17 rescue, retention, context and neural
+configuration to raise the shortlist floor to 16 (cap 18). The final
+ranking adds a reciprocal-rank contribution from the first eight
+pre-refinement hits and a bounded adjustment for opposing Japanese
+actions matched to exact tokens in the final URL segment. This is
+off by default. The existing protected Web API policy still applies.
+The action rules cover a limited vocabulary and cannot resolve all
+ambiguous requests.
+
+Run kwr-local summary-md LABELS FIRST SECOND to render the pooled
+metrics for two equal-length traces in Markdown. Use the same prompt
+order in both traces and reverse the order of the tested binaries.
+Report timings after warm-up separately from startup and generation.

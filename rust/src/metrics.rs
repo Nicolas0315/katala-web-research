@@ -357,3 +357,25 @@ fn sealed_ids_are_stable() {
     rows[1]["gold"] = json!([]);
     assert!(seal_rows(&mut rows).is_err());
 }
+pub fn summary(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, first, second] = paths.as_slice() else {
+        return Err("summary-md LABELS FIRST SECOND".into());
+    };
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let r = pool_report(&labels, first, second)?;
+    let short = r["shortlist"].as_u64().ok_or("missing shortlist")?;
+    println!(
+        "|質問|候補|再評価対象|上位5|首位|中央値 ms|p95 ms|\n|---:|---:|---:|---:|---:|---:|---:|"
+    );
+    println!(
+        "|{}|{}|{}|{}|{}|{:.2}|{:.2}|",
+        labels.len(),
+        r["candidate"],
+        short,
+        r["hit5"],
+        r["hit1"],
+        r["p50"].as_f64().ok_or("p50")?,
+        r["p95"].as_f64().ok_or("p95")?
+    );
+    Ok(())
+}
