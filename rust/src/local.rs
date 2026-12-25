@@ -583,6 +583,7 @@ fn evidence_excludes_rejected_concepts() {
 }
 
 mod body;
+mod context;
 mod crawl_sync;
 mod enrich;
 mod intent;
@@ -646,6 +647,9 @@ fn main() -> Result<()> {
     if mode == "rank-csv" {
         return metrics::rank_csv(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "pool-traces" {
+        return metrics::pooled(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "compare-traces" {
         return metrics::compare(args.map(std::path::PathBuf::from).collect());
     }
@@ -679,6 +683,9 @@ fn main() -> Result<()> {
     }
     if mode == "contrast-pairs" {
         return learn::contrasts(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "fit-context" {
+        return context::train(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "fit-domains" || mode == "fit-body" || mode == "fit-first" {
         return body::train(

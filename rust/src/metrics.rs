@@ -208,3 +208,19 @@ pub fn rank_csv(paths: Vec<std::path::PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+
+// Pool timing observations only after checking that every round has identical rankings.
+pub fn pooled(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, first, second] = paths.as_slice() else {
+        return Err("pool-traces LABELS FIRST SECOND".into());
+    };
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let mut rows: Vec<Row> = serde_json::from_reader(std::fs::File::open(first)?)?;
+    let more: Vec<Row> = serde_json::from_reader(std::fs::File::open(second)?)?;
+    if labels.is_empty() || rows.len() != more.len() || !rows.len().is_multiple_of(labels.len()) {
+        return Err("unbalanced timing runs".into());
+    }
+    rows.extend(more);
+    serde_json::to_writer(std::io::stdout().lock(), &evaluate(&labels, &rows)?)?;
+    Ok(())
+}

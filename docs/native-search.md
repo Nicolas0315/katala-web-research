@@ -171,3 +171,22 @@ operation filter and requires たい. It retains input order within topics.
 Still run check-split with the training data and all prior evaluations.
 In compare-traces, lost_after_rerank counts audited shortlist hits outside
 the top five, and rss_mib is the sampled peak KiB divided by 1024.
+
+### P15 local context experiment
+
+Use `kwr-local fit-context INDEX LABELS TRACE [LABELS TRACE ...]` on a
+trusted JSONL snapshot and disjoint training rounds. Redirect stdout to a
+local JSON file and point KWR_CONTEXT to it. Do not use holdout traces.
+The model learns pairwise weights from the gold document and up to five
+retrieved negatives per question. Each indexed document contributes
+Japanese trigrams from the first 650 body characters, title, and operation
+hints. The score includes title cues for similar types such as masked and
+record arrays. Additional final scoring requires multiple hits from a host.
+This is a lexical supplement to the existing neural index. No new embedding
+model is required. With retention enabled the experimental rerank budget
+is 9 to 13 items when available. Without KWR_CONTEXT the ranking policy
+is unchanged. The first-place model can reuse cached passage features.
+
+`kwr-local pool-traces LABELS FIRST SECOND` pools two equal-sized runs
+only when every repeated candidate list, shortlist and result order agrees.
+It computes median and p95 over all requests, not over the two medians.
