@@ -50,7 +50,7 @@ impl Client {
             .map(|x| x["url"].clone())
             .collect::<Vec<_>>();
         Ok(
-            json!({"secondary_e5":r["secondary_e5"],"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
+            json!({"selective_xlm":r["selective_xlm"],"secondary_e5":r["secondary_e5"],"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
         )
     }
 }
@@ -86,6 +86,10 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_FUSION").map(|p| ("KWR_FUSION", p)))
             .envs(std::env::var_os("KWR_CONTRACTS").map(|p| ("KWR_CONTRACTS", p)))
             .envs(std::env::var_os("KWR_GUIDE").map(|p| ("KWR_GUIDE", p)))
+            .envs(std::env::var_os("KWR_SELECTIVE").map(|p| ("KWR_SELECTIVE", p)))
+            .envs(std::env::var_os("KWR_DJANGO").map(|p| ("KWR_DJANGO", p)))
+            .envs(std::env::var_os("KWR_TECH").map(|p| ("KWR_TECH", p)))
+            .envs(std::env::var_os("KWR_COMPACT").map(|p| ("KWR_COMPACT", p)))
             .envs(std::env::var_os("KWR_XLM").map(|p| ("KWR_XLM", p)))
             .envs(std::env::var_os("KWR_PYTHON_PAGES").map(|p| ("KWR_PYTHON_PAGES", p)))
             .envs(std::env::var_os("KWR_E5_GLOSS").map(|p| ("KWR_E5_GLOSS", p)))

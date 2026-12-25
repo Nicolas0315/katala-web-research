@@ -336,3 +336,12 @@ evaluate-pair LABELS BLIND BASE1 BASE2 TEST1 TEST2 to audit blinded
 prompts, validate repeated rankings, pool response times and check the
 95/85/70 percent and 50 ms targets. It validates recorded data, not the
 concurrency setting. Use the four-stream native trace recorder.
+
+### P23 opt-in experiments
+
+- Set `KWR_DJANGO=1` with `KWR_PYTHON_PAGES` to include Django documentation from the same read-only SQLite database. Only URLs present in the main index participate.
+- `KWR_TECH=1` matches Japanese operation and type terms against precomputed Rust and NumPy title/path features. These are heuristic bonuses capped at three matches.
+- `KWR_COMPACT=1` limits adaptive wide reranking to 10–14 candidates unless a Rust reference appears in the first five.
+- `KWR_SELECTIVE=1` loads mmarco-mMiniLMv2-L12-H384-v1 alongside the primary neural reranker. Only a gap below 0.002 between the two leaders triggers extra inference. This saves computation but still requires memory for both models. Do not combine with `KWR_XLM=1`. Check `selective_xlm_calls` in pooled evaluations (null for incomplete telemetry).
+
+All switches default off. Keep tuning and final labels separate. The Rust join-operations command accepts multiple answer shards between the items and final HTTP status file.
