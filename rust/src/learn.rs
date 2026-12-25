@@ -395,6 +395,12 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
         }
     }
     let rows: Vec<Value> = read(input)?;
+    let group_count = rows
+        .iter()
+        .filter_map(|r| r["topic"].as_str())
+        .collect::<BTreeSet<_>>()
+        .len();
+    let quota = if group_count == 10 { 10 } else { 20 };
     let mut urls = BTreeSet::new();
     for line in BufReader::new(File::open(corpus)?).lines() {
         let doc: Value = serde_json::from_str(&line?)?;
@@ -429,7 +435,7 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
         };
         let topic = s("topic")?.to_owned();
         let n = groups.entry(topic.clone()).or_insert(0usize);
-        if *n >= 20 {
+        if *n >= quota {
             continue;
         }
         let id = s("id")?;
@@ -454,8 +460,8 @@ pub fn labels(paths: Vec<std::path::PathBuf>) -> Result<()> {
         out.push(json!({"id":id,"topic":topic,"query":q,"kind":"intent","gold":[u]}));
         *n += 1;
     }
-    if groups.len() != 5 || out.len() != 100 {
-        return Err("expected five groups of twenty".into());
+    if groups.len() * quota != 100 || out.len() != 100 {
+        return Err("expected 5x20 or 10x10 questions".into());
     }
     serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
@@ -599,5 +605,50 @@ pub fn extract_operations(paths: Vec<std::path::PathBuf>) -> Result<()> {
         return Err("manifest URL absent from index".into());
     }
     serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}
+
+/// Select reproducible source pools. Rules are [topic, URL prefix, pool size].
+pub fn select_sources(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let [index, config, excluded] = paths.as_slice() else {
+        return Err("select-sources INDEX RULES EXCLUDED_URLS".into());
+    };
+    let rules: Vec<(String, String, usize)> = read(config)?;
+    let mut seen = BTreeSet::new();
+    for url in read::<Vec<String>>(excluded)? {
+        seen.insert(identity(&url)?);
+    }
+    let mut pools = vec![Vec::new(); rules.len()];
+    for line in BufReader::new(File::open(index)?).lines() {
+        let row: Value = serde_json::from_str(&line?)?;
+        let Some(u) = row["url"].as_str() else {
+            continue;
+        };
+        let Some(i) = rules
+            .iter()
+            .position(|(_, prefix, _)| u.starts_with(prefix))
+        else {
+            continue;
+        };
+        let text = row["content"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .or_else(|| row["summary"].as_str())
+            .unwrap_or("");
+        if text.chars().count() < 55 || !seen.insert(identity(u)?) {
+            continue;
+        }
+        pools[i].push((Sha256::digest(u.as_bytes()), u.to_owned()));
+    }
+    let mut out = Vec::new();
+    for ((topic, _, n), mut pool) in rules.into_iter().zip(pools) {
+        pool.sort_unstable();
+        eprintln!("{topic} available {}", pool.len());
+        for (_, url) in pool.into_iter().take(n) {
+            out.push(json!({"url":url,"product":topic}));
+        }
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &out)?;
     Ok(())
 }
