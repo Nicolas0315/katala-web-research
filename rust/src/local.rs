@@ -651,6 +651,9 @@ fn main() -> Result<()> {
     if mode == "paired-traces" {
         return metrics::paired(args.map(std::path::PathBuf::from).collect());
     }
+    if mode == "seal-labels" {
+        return metrics::seal(args.map(std::path::PathBuf::from).collect());
+    }
     if mode == "blind-queries" {
         return metrics::blind(args.map(std::path::PathBuf::from).collect());
     }
@@ -691,8 +694,11 @@ fn main() -> Result<()> {
     if mode == "contrast-pairs" {
         return learn::contrasts(args.map(std::path::PathBuf::from).collect());
     }
-    if mode == "fit-context" {
-        return context::train(args.map(std::path::PathBuf::from).collect());
+    if mode == "fit-context" || mode == "fit-misses" {
+        return context::train(
+            mode == "fit-misses",
+            args.map(std::path::PathBuf::from).collect(),
+        );
     }
     if mode == "fit-domains" || mode == "fit-body" || mode == "fit-first" {
         return body::train(

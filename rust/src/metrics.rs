@@ -320,3 +320,24 @@ pub fn paired(paths: Vec<std::path::PathBuf>) -> Result<()> {
     )?;
     Ok(())
 }
+
+// Discard URL-derived keys and interleaved topic ordering before the blind run.
+pub fn seal(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [input] = paths.as_slice() else {
+        return Err("seal-labels LABELS".into());
+    };
+    let mut rows: Vec<Value> = serde_json::from_reader(std::fs::File::open(input)?)?;
+    blind_rows(&rows)?;
+    use sha2::{Digest, Sha256};
+    rows.sort_by_cached_key(|r| Sha256::digest(r["query"].as_str().unwrap_or_default().as_bytes()));
+    for (i, row) in rows.iter_mut().enumerate() {
+        if !row["gold"].as_array().is_some_and(|a| {
+            !a.is_empty() && a.iter().all(|v| v.as_str().is_some_and(|u| !u.is_empty()))
+        }) {
+            return Err("missing answer key".into());
+        }
+        row["id"] = json!(format!("q{:03}", i + 1));
+    }
+    serde_json::to_writer(std::io::stdout().lock(), &rows)?;
+    Ok(())
+}

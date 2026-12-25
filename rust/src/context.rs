@@ -126,8 +126,10 @@ struct Label {
 struct Row {
     id: String,
     urls: Vec<String>,
+    #[serde(default)]
+    shortlist: Vec<String>,
 }
-pub fn train(paths: Vec<PathBuf>) -> Result<()> {
+pub fn train(hard: bool, paths: Vec<PathBuf>) -> Result<()> {
     if paths.len() < 3 || paths.len().is_multiple_of(2) {
         return Err("fit-context INDEX LABELS TRACE ...".into());
     }
@@ -181,14 +183,30 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                     .ok_or("missing training document")
             };
             let good = get(&l.gold[0])?;
-            for u in r
-                .urls
+            let missed = !r.urls.iter().any(|u| learn::accepted(&l.gold, u));
+            let early = !r.shortlist.iter().any(|u| learn::accepted(&l.gold, u));
+            if hard && r.shortlist.is_empty() && !r.urls.is_empty() {
+                return Err("missing shortlist".into());
+            }
+            let negatives = if hard && missed && early {
+                &r.shortlist
+            } else {
+                &r.urls
+            };
+            for u in negatives
                 .iter()
                 .take(5)
                 .filter(|u| !learn::accepted(&l.gold, u))
             {
                 let bad = get(u)?;
-                pairs.push(std::array::from_fn(|i| good[i] - bad[i]));
+                let pair = std::array::from_fn(|i| good[i] - bad[i]);
+                pairs.push(pair);
+                if hard && missed {
+                    pairs.push(pair);
+                }
+                if hard && missed && !early {
+                    pairs.push(pair);
+                }
             }
         }
     }
@@ -203,6 +221,10 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                 weights[i] += 0.025 * (x[i] * scale - 0.005 * weights[i]);
             }
         }
+    }
+    if hard && let Some(prior) = std::env::var_os("KWR_CONTEXT_PRIOR") {
+        let base: Vector = serde_json::from_reader(File::open(prior)?)?;
+        weights = std::array::from_fn(|i| 0.85 * base[i] + 0.15 * weights[i]);
     }
     serde_json::to_writer(io::stdout().lock(), &weights)?;
     Ok(())
