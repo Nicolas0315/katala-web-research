@@ -50,7 +50,7 @@ impl Client {
             .map(|x| x["url"].clone())
             .collect::<Vec<_>>();
         Ok(
-            json!({"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
+            json!({"secondary_e5":r["secondary_e5"],"id":q["id"],"topic":q["topic"],"ms":ms,"urls":urls,"candidates":r["candidates"],"shortlist":r["shortlist"]}),
         )
     }
 }
@@ -146,6 +146,37 @@ fn main() -> Result<()> {
             Ok(())
         })?;
     }
+    if std::env::var_os("KWR_PROFILE").is_some() {
+        let mut total = 0u64;
+        for c in &clients {
+            let out = Command::new("/bin/ps")
+                .args(["-o", "rss=", "-p", &c.0.id().to_string()])
+                .output()?;
+            if !out.status.success() {
+                return Err(bad());
+            }
+            total += String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| bad())?;
+        }
+        let used = secondary_calls(&rows);
+        eprintln!(
+            "{}",
+            json!({"final_rss_kib":total,"secondary_calls":used,"calls":rows.len()})
+        );
+    }
     serde_json::to_writer(std::io::stdout().lock(), &rows)?;
     Ok(())
+}
+
+fn secondary_calls(rows: &[Value]) -> Option<usize> {
+    rows.iter()
+        .map(|r| r["secondary_e5"].as_bool().map(usize::from))
+        .sum()
+}
+#[test]
+fn unknown_is_not_zero() {
+    assert_eq!(secondary_calls(&[json!({})]), None);
+    assert_eq!(secondary_calls(&[json!({"secondary_e5":false})]), Some(0));
 }

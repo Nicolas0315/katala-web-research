@@ -73,6 +73,7 @@ pub struct Models {
     encoder: Encoder,
     reranker: Option<(Tokenizer, Classifier)>,
     vecs: Vec<f32>,
+    adaptive: bool,
     secondary: Option<Box<Models>>,
 }
 impl Models {
@@ -102,11 +103,12 @@ impl Models {
     }
     pub fn load(dir: &Path, cache: &Path, docs: &[String]) -> Result<Self> {
         let choice = std::env::var("KWR_ENCODER").unwrap_or_else(|_| "ruri".into());
-        if !matches!(choice.as_str(), "ruri" | "e5-small" | "hybrid") {
+        if !matches!(choice.as_str(), "ruri" | "e5-small" | "hybrid" | "adaptive") {
             return Err("unknown KWR_ENCODER".into());
         }
         let mut model = Self::single(dir, cache, docs, choice == "e5-small", true)?;
-        if choice == "hybrid" {
+        model.adaptive = choice == "adaptive";
+        if choice == "hybrid" || model.adaptive {
             model.secondary = Some(Box::new(Self::single(dir, cache, docs, true, false)?));
         }
         Ok(model)
@@ -150,6 +152,7 @@ impl Models {
             tok,
             encoder,
             reranker,
+            adaptive: false,
             secondary: None,
             vecs: Vec::with_capacity(docs.len() * hidden),
         };
@@ -193,7 +196,18 @@ impl Models {
         Ok(s)
     }
     pub fn score(&self, q: &str, score: &mut [f64]) -> Result<(Vec<f64>, Vec<f64>)> {
-        let (dense, aux) = if let Some(other) = &self.secondary {
+        let (dense, aux) = if self.adaptive {
+            let first = self.similarities(q)?;
+            let extra = if uncertain(&first) {
+                self.secondary
+                    .as_ref()
+                    .ok_or("missing E5")?
+                    .similarities(q)?
+            } else {
+                Vec::new()
+            };
+            (first, extra)
+        } else if let Some(other) = &self.secondary {
             std::thread::scope(|scope| -> Result<_> {
                 let second = scope.spawn(|| other.similarities(q).map_err(|e| e.to_string()));
                 let first = self.similarities(q)?;
@@ -285,4 +299,23 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 #[test]
 fn tail_contributes_to_similarity() {
     assert_eq!(dot(&[1.; 13], &[2.; 13]), 26.);
+}
+
+fn uncertain(scores: &[f64]) -> bool {
+    let (mut top, mut second) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &x in scores {
+        if x > top {
+            second = top;
+            top = x;
+        } else if x > second {
+            second = x;
+        }
+    }
+    scores.len() > 1 && top - second < 0.004
+}
+#[test]
+fn dense_margin_gate() {
+    assert!(uncertain(&[0.71, 0.2, 0.711]));
+    assert!(!uncertain(&[0.2, 0.6]));
+    assert!(!uncertain(&[]));
 }
