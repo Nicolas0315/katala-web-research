@@ -91,6 +91,15 @@ impl Index {
         field(title, 2.);
         field(parsed.path(), 0.5);
         field(body, 1.);
+        if matches!(
+            parsed.host_str(),
+            Some("numpy.org" | "doc.rust-lang.org" | "docs.rs")
+        ) {
+            let contract = signature(body);
+            if !contract.is_empty() {
+                field(&contract, 1.5);
+            }
+        }
         if let Some(goals) = d["intents"].as_array() {
             field(
                 &goals
@@ -423,8 +432,8 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
     let close = hits
         .iter()
         .skip(5)
-        .take(7)
-        .take_while(|x| boundary - x.1 <= 0.009)
+        .take(9)
+        .take_while(|x| boundary - x.1 <= 0.017)
         .count();
     let floor = if lead > 0.08 {
         5
@@ -440,8 +449,31 @@ fn rerank_budget(hits: &[(usize, f64)]) -> usize {
 fn bounded_fifth_place_ties() {
     let mut h = vec![(0, 0.4); 64];
     h[0].1 = 1.;
-    assert_eq!(rerank_budget(&h), 12);
+    assert_eq!(rerank_budget(&h), 14);
     h[5..].fill((0, 0.1));
     assert_eq!(rerank_budget(&h), 5);
     assert_eq!(rerank_budget(&[]), 0);
+}
+
+fn signature(body: &str) -> String {
+    let lower = body
+        .chars()
+        .take(5000)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    ["parameters", "returns", "pub fn ", "->", "引数", "戻り値"]
+        .iter()
+        .filter_map(|k| {
+            lower
+                .split_once(k)
+                .map(|(_, tail)| tail.chars().take(140).collect::<String>())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+#[test]
+fn contract_sections() {
+    let s = signature("intro Parameters axis Returns bool");
+    assert!(s.contains("axis") && s.contains("bool") && !s.contains("intro"));
+    assert!(signature("plain").is_empty());
 }

@@ -71,8 +71,7 @@ enum Encoder {
 pub struct Models {
     tok: Tokenizer,
     encoder: Encoder,
-    pair: Tokenizer,
-    rank: Classifier,
+    reranker: Option<(Tokenizer, Classifier)>,
     vecs: Vec<f32>,
     secondary: Option<Box<Models>>,
 }
@@ -106,13 +105,19 @@ impl Models {
         if !matches!(choice.as_str(), "ruri" | "e5-small" | "hybrid") {
             return Err("unknown KWR_ENCODER".into());
         }
-        let mut model = Self::single(dir, cache, docs, choice == "e5-small")?;
+        let mut model = Self::single(dir, cache, docs, choice == "e5-small", true)?;
         if choice == "hybrid" {
-            model.secondary = Some(Box::new(Self::single(dir, cache, docs, true)?));
+            model.secondary = Some(Box::new(Self::single(dir, cache, docs, true, false)?));
         }
         Ok(model)
     }
-    fn single(dir: &Path, cache: &Path, docs: &[String], use_e5: bool) -> Result<Self> {
+    fn single(
+        dir: &Path,
+        cache: &Path,
+        docs: &[String],
+        use_e5: bool,
+        primary: bool,
+    ) -> Result<Self> {
         let base = dir.join(if use_e5 { "e5-small" } else { "ruri-v3-30m" });
         let (tok, hidden, encoder) = if use_e5 {
             use candle_transformers::models::bert;
@@ -135,13 +140,16 @@ impl Models {
                 Encoder::Ruri(Box::new(ModernBert::load(vb, &cfg)?)),
             )
         };
-        let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
-        let rank = Classifier::load(v, &c)?;
+        let reranker = if primary {
+            let (pair, c, v) = read(&dir.join("japanese-reranker-tiny-v2"), false)?;
+            Some((pair, Classifier::load(v, &c)?))
+        } else {
+            None
+        };
         let mut s = Self {
             tok,
             encoder,
-            pair,
-            rank,
+            reranker,
             secondary: None,
             vecs: Vec::with_capacity(docs.len() * hidden),
         };
@@ -236,8 +244,9 @@ impl Models {
         for (id, _) in hits.iter().take(3) {
             entries.push((q, Some(sources[*id].2.as_str())));
         }
-        let (x, m) = batch(&self.pair, &entries, 32)?;
-        let logits = self.rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
+        let (pair, rank) = self.reranker.as_ref().ok_or("missing reranker")?;
+        let (x, m) = batch(pair, &entries, 32)?;
+        let logits = rank.forward(&x, &m)?.flatten_all()?.to_vec1::<f32>()?;
         for (i, (_, s)) in hits.iter_mut().enumerate() {
             let v = match logits.get(n + i) {
                 Some(raw) => 0.75 * logits[i] + 0.25 * raw,

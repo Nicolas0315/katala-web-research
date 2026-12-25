@@ -88,10 +88,19 @@ fn evaluate(labels: &[Label], rows: &[Row]) -> Result<Value> {
         json!({"ranks":ranks,"topics":topics,"questions":n,"calls":len,"candidate":counts[0],"shortlist":audited.then_some(counts[1]),"hit5":counts[2],"hit1":counts[3],"p50":(ms[(len-1)/2]+ms[len/2])/2.,"p95":ms[(95*len).div_ceil(100)-1]}),
     )
 }
-pub fn run(labels: &std::path::Path, trace: &std::path::Path) -> Result<()> {
+pub fn run(csv: bool, labels: &std::path::Path, trace: &std::path::Path) -> Result<()> {
     let ls: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
     let rs: Vec<Row> = serde_json::from_reader(std::fs::File::open(trace)?)?;
-    println!("{}", evaluate(&ls, &rs)?);
+    let result = evaluate(&ls, &rs)?;
+    if csv {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "round,question,ms")?;
+        for (i, row) in rs.iter().enumerate() {
+            writeln!(out, "{},{},{}", i / ls.len() + 1, i % ls.len() + 1, row.ms)?;
+        }
+    } else {
+        println!("{result}");
+    }
     Ok(())
 }
 #[test]

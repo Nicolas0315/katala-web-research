@@ -121,9 +121,18 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
                 Ok(Passage::new(title, text).features(&keys, goal))
             };
             let good = feature(l.gold.first().ok_or("missing label")?)?;
-            for url in r.urls.iter().filter(|u| !learn::accepted(&l.gold, u)) {
+            let mut before_gold = true;
+            for url in r.urls.iter().take(5) {
+                if learn::accepted(&l.gold, url) {
+                    before_gold = false;
+                    continue;
+                }
                 let other = feature(url)?;
-                pairs.push(std::array::from_fn(|i| good[i] - other[i]));
+                let diff = std::array::from_fn(|i| good[i] - other[i]);
+                pairs.push(diff);
+                if before_gold {
+                    pairs.push(diff);
+                }
             }
         }
     }

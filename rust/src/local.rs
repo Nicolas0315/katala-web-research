@@ -623,8 +623,9 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if mode == "score-trace" {
+    if mode == "score-trace" || mode == "latency-csv" {
         return metrics::run(
+            mode == "latency-csv",
             args.next().ok_or("labels")?.as_ref(),
             args.next().ok_or("trace")?.as_ref(),
         );
