@@ -5,6 +5,8 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 #[derive(Default)]
 pub struct Index {
     context: Option<context::Context>,
+    calibrated: bool,
+    sections: sections::Sections,
     retention: bool,
     operations: bool,
     sqlite_terms: bool,
@@ -211,6 +213,7 @@ impl Index {
             context: std::env::var_os("KWR_CONTEXT")
                 .map(|p| context::Context::load(p.into()))
                 .transpose()?,
+            calibrated: std::env::var("KWR_CALIBRATE").as_deref() == Ok("1"),
             retention: std::env::var("KWR_RETENTION").as_deref() == Ok("1"),
             operations: std::env::var("KWR_OPERATIONS").as_deref() == Ok("1"),
             sqlite_terms: std::env::var("KWR_SQLITE_TERMS").as_deref() == Ok("1"),
@@ -271,6 +274,9 @@ impl Index {
         }
         if let Some(path) = std::env::var_os("KWR_FIRST") {
             idx.first = Some(serde_json::from_reader(File::open(path)?)?);
+        }
+        if let Some(p) = std::env::var_os("KWR_SECTIONS") {
+            idx.sections = sections::Sections::load(p.into(), &idx.docs)?;
         }
         Ok(idx)
     }
@@ -380,11 +386,17 @@ impl Index {
                 score[id] += 0.14 * coverage;
             }
         }
+        let sections = self.sections.matches(&goal);
+        for (&i, (value, _)) in &sections {
+            if score[i] > 0. {
+                score[i] += 0.0015 * value.min(45.);
+            }
+        }
         let evidence = self.context.as_ref().map(|c| c.scores(&goal));
         if let Some(v) = &evidence {
-            for (s, x) in score.iter_mut().zip(v) {
+            for (i, (s, x)) in score.iter_mut().zip(v).enumerate() {
                 if *s > 0. {
-                    *s += 0.012 * x;
+                    *s += 0.012 * x * context_weight(self.calibrated, &self.hosts[i]);
                 }
             }
         }
@@ -509,7 +521,16 @@ impl Index {
                     .domains
                     .get(self.hosts[*id].trim_start_matches("www."))
                     .map_or(global, |m| m.predict(&docs[*id], &keys, intent));
-                *s += 0.065 * (0.75 * global + 0.25 * local);
+                let fraction = if self.calibrated {
+                    match self.hosts[*id].as_str() {
+                        "developer.mozilla.org" => 0.1,
+                        "numpy.org" => 0.4,
+                        _ => 0.25,
+                    }
+                } else {
+                    0.25
+                };
+                *s += 0.065 * ((1. - fraction) * global + fraction * local);
             }
             hits.sort_by(order);
         }
@@ -551,6 +572,20 @@ impl Index {
                 hits.truncate(budget);
             }
         }
+        let protected = if self.calibrated {
+            hits.iter()
+                .take(5)
+                .filter(|(id, _)| {
+                    self.docs[*id]
+                        .0
+                        .starts_with("https://developer.mozilla.org/")
+                        && self.docs[*id].0.contains("/Web/API/")
+                })
+                .map(|x| x.0)
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let shortlist: Vec<_> = hits.iter().map(|(i, _)| &self.docs[*i].0).collect();
         #[cfg(feature = "neural")]
         if let Some(model) = &self.models {
@@ -587,15 +622,19 @@ impl Index {
             }
             for (id, s) in &mut hits {
                 if counts[&self.hosts[*id]] > 1 {
-                    *s += 0.013 * v[*id];
+                    *s += 0.013 * v[*id] * context_weight(self.calibrated, &self.hosts[*id]);
                 }
             }
             hits.sort_by(order);
         }
+        if protected.len() >= 3 {
+            retain_evidence(&mut hits, 5, &protected);
+        }
         hits.truncate(5);
         let results:Vec<_>=hits.iter().enumerate().map(|(rank,&(id,s))|{
  use sha2::{Sha256,Digest};
- let (url,title,snippet)=&self.docs[id];
+ let (url,title,lead)=&self.docs[id];
+ let snippet=sections.get(&id).map_or(lead.as_str(),|(_,s)|*s);
  let digest=format!("{:x}",Sha256::digest(snippet.as_bytes()));
  json!({"url":url,"title":title,"snippet":snippet,"rank":rank+1,"score":s,"source":"native-local","metadata":{"snippet_sha256":digest,"verified":false}})
  }).collect();
@@ -1040,7 +1079,6 @@ fn math_route(q: &str, vote: Option<(&str, f64)>) -> bool {
 }
 
 // Keep leading consensus results and reserve a bounded tail for independent evidence.
-#[cfg(any(feature = "neural", test))]
 fn retain_evidence(hits: &mut Vec<(usize, f64)>, limit: usize, preferred: &[usize]) {
     if hits.len() <= limit {
         return;
@@ -1076,4 +1114,33 @@ fn ambiguous_math_and_bounded_rescue() {
     let mut h = vec![(1, 1.), (2, 0.9), (3, 0.8), (4, 0.7)];
     retain_evidence(&mut h, 3, &[1, 4]);
     assert_eq!(h, [(1, 1.), (2, 0.9), (4, 0.7)]);
+}
+
+fn context_weight(enabled: bool, host: &str) -> f64 {
+    if !enabled {
+        return 1.;
+    }
+    match host {
+        "developer.mozilla.org" => 0.,
+        "numpy.org" => 1.,
+        _ => 0.5,
+    }
+}
+#[test]
+fn web_api_protection_preserves_non_web_slots() {
+    let mut hits = vec![
+        (1, 7.),
+        (2, 6.),
+        (3, 5.),
+        (4, 4.),
+        (5, 3.),
+        (6, 2.),
+        (7, 1.),
+    ];
+    retain_evidence(&mut hits, 5, &[3, 6, 7]);
+    assert_eq!(
+        hits.iter().map(|h| h.0).collect::<Vec<_>>(),
+        [1, 2, 3, 6, 7]
+    );
+    assert_eq!(context_weight(false, "developer.mozilla.org"), 1.);
 }

@@ -594,6 +594,7 @@ mod native_search;
 mod neural;
 mod projection;
 mod refresh;
+mod sections;
 mod shared;
 #[cfg(unix)]
 mod socket;
@@ -646,6 +647,12 @@ fn main() -> Result<()> {
     }
     if mode == "rank-csv" {
         return metrics::rank_csv(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "paired-traces" {
+        return metrics::paired(args.map(std::path::PathBuf::from).collect());
+    }
+    if mode == "blind-queries" {
+        return metrics::blind(args.map(std::path::PathBuf::from).collect());
     }
     if mode == "pool-traces" {
         return metrics::pooled(args.map(std::path::PathBuf::from).collect());

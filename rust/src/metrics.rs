@@ -215,12 +215,108 @@ pub fn pooled(paths: Vec<std::path::PathBuf>) -> Result<()> {
         return Err("pool-traces LABELS FIRST SECOND".into());
     };
     let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &pool_report(&labels, first, second)?,
+    )?;
+    Ok(())
+}
+fn pool_report(
+    labels: &[Label],
+    first: &std::path::Path,
+    second: &std::path::Path,
+) -> Result<Value> {
     let mut rows: Vec<Row> = serde_json::from_reader(std::fs::File::open(first)?)?;
     let more: Vec<Row> = serde_json::from_reader(std::fs::File::open(second)?)?;
     if labels.is_empty() || rows.len() != more.len() || !rows.len().is_multiple_of(labels.len()) {
         return Err("unbalanced timing runs".into());
     }
     rows.extend(more);
-    serde_json::to_writer(std::io::stdout().lock(), &evaluate(&labels, &rows)?)?;
+    evaluate(labels, &rows)
+}
+
+// Materialize only query identifiers and text for a separate trace runner.
+pub fn blind(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [input] = paths.as_slice() else {
+        return Err("blind-queries LABELS".into());
+    };
+    let rows: Vec<Value> = serde_json::from_reader(std::fs::File::open(input)?)?;
+    let out = blind_rows(&rows)?;
+    serde_json::to_writer(std::io::stdout().lock(), &out)?;
+    Ok(())
+}
+fn blind_rows(rows: &[Value]) -> Result<Vec<Value>> {
+    let mut ids = HashSet::new();
+    let mut queries = HashSet::new();
+    let mut topics = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for r in rows {
+        let id = r["id"].as_str().ok_or("missing id")?;
+        let q = r["query"].as_str().ok_or("missing query")?.trim();
+        let topic = r["topic"].as_str().ok_or("missing topic")?.trim();
+        if id.trim().is_empty()
+            || topic.is_empty()
+            || q.is_empty()
+            || !ids.insert(id)
+            || !queries.insert(q)
+        {
+            return Err("duplicate or empty prompt".into());
+        }
+        *topics.entry(topic).or_insert(0) += 1;
+        out.push(json!({"id":id,"query":q}));
+    }
+    if topics.len() != 5 || topics.values().any(|&n| n != 20) {
+        return Err("unbalanced evaluation set".into());
+    }
+    Ok(out)
+}
+#[test]
+fn blind_omits_gold_and_topic() {
+    let mut rows=(0..100).map(|i|json!({"id":i.to_string(),"query":format!("操作{i}"),"topic":(i/20).to_string(),"gold":["url"]})).collect::<Vec<_>>();
+    let out = blind_rows(&rows).unwrap();
+    assert_eq!(out[0], json!({"id":"0","query":"操作0"}));
+    rows.pop();
+    assert!(blind_rows(&rows).is_err());
+}
+
+// Compare paired trials only after verifying repeated predictions for both versions.
+pub fn paired(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    let [labels, a, b, c, d] = paths.as_slice() else {
+        return Err("paired-traces LABELS BASE1 BASE2 TEST1 TEST2".into());
+    };
+    let labels: Vec<Label> = serde_json::from_reader(std::fs::File::open(labels)?)?;
+    let mut old = pool_report(&labels, a, b)?;
+    let mut new = pool_report(&labels, c, d)?;
+    if old["calls"] != new["calls"] {
+        return Err("trial counts differ".into());
+    }
+    let mut delta = serde_json::Map::new();
+    for (key, field, limit) in [
+        ("candidate", "candidate", 64),
+        ("hit5", "final", 5),
+        ("hit1", "final", 1),
+    ] {
+        let mut gained = Vec::new();
+        let mut lost = Vec::new();
+        for (i, l) in labels.iter().enumerate() {
+            let hit = |r: &Value| r["ranks"][i][field].as_u64().is_some_and(|v| v <= limit);
+            match (hit(&old), hit(&new)) {
+                (true, false) => lost.push(&l.id),
+                (false, true) => gained.push(&l.id),
+                _ => {}
+            }
+        }
+        delta.insert(key.into(), json!({"gained":gained,"lost":lost}));
+    }
+    for report in [&mut old, &mut new] {
+        report
+            .as_object_mut()
+            .ok_or("missing report")?
+            .remove("ranks");
+    }
+    serde_json::to_writer_pretty(
+        std::io::stdout().lock(),
+        &json!({"baseline":old,"trial":new,"changes":delta}),
+    )?;
     Ok(())
 }
