@@ -89,6 +89,7 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_SELECTIVE").map(|p| ("KWR_SELECTIVE", p)))
             .envs(std::env::var_os("KWR_DJANGO").map(|p| ("KWR_DJANGO", p)))
             .envs(std::env::var_os("KWR_TECH").map(|p| ("KWR_TECH", p)))
+            .envs(std::env::var_os("KWR_RANK24").map(|p| ("KWR_RANK24", p)))
             .envs(std::env::var_os("KWR_COMPACT").map(|p| ("KWR_COMPACT", p)))
             .envs(std::env::var_os("KWR_XLM").map(|p| ("KWR_XLM", p)))
             .envs(std::env::var_os("KWR_PYTHON_PAGES").map(|p| ("KWR_PYTHON_PAGES", p)))

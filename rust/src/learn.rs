@@ -529,3 +529,32 @@ fn filter_prompts() {
     assert!(!operation_prompt("配列の並べ替えの仕組みを知りたい"));
     assert!(!operation_prompt("配列をNumPyで逆順に並べたい"));
 }
+
+/// Prepare keyed, bounded excerpts locally. Never invoke a provider here.
+pub fn operation_batches(paths: Vec<std::path::PathBuf>) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let [items] = paths.as_slice() else {
+        return Err("operation-batches ITEMS".into());
+    };
+    let source: Vec<Value> = read(items)?;
+    let mut keys = BTreeSet::new();
+    let mut rows = Vec::new();
+    for item in source {
+        let url = item["url"].as_str().ok_or("missing URL")?;
+        let desc = item["desc"].as_str().ok_or("missing excerpt")?;
+        let key = format!("{:x}", Sha256::digest(url.as_bytes()))[..10].to_owned();
+        if !keys.insert(key.clone()) {
+            return Err("ambiguous source key".into());
+        }
+        let excerpt = desc
+            .chars()
+            .take(510)
+            .collect::<String>()
+            .replace(['\r', '\n'], " ");
+        rows.push(json!({"key":key,"url":url,"excerpt":excerpt}));
+    }
+    for batch in rows.chunks(10) {
+        println!("{}", serde_json::to_string(batch)?);
+    }
+    Ok(())
+}
