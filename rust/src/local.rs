@@ -584,6 +584,7 @@ fn evidence_excludes_rejected_concepts() {
 
 mod body;
 mod context;
+mod contracts;
 mod crawl_sync;
 mod enrich;
 mod intent;
@@ -652,8 +653,14 @@ fn main() -> Result<()> {
     if mode == "paired-traces" {
         return metrics::paired(args.map(std::path::PathBuf::from).collect());
     }
-    if mode == "fit-top" {
-        return pairwise::train(args.map(std::path::PathBuf::from).collect());
+    if mode == "extract-contracts" {
+        return contracts::extract(args.next().ok_or("archive")?.into());
+    }
+    if mode == "fit-specialists" || mode == "fit-top" {
+        return pairwise::train(
+            mode == "fit-specialists",
+            args.map(std::path::PathBuf::from).collect(),
+        );
     }
     if mode == "domains-md" {
         return metrics::domains(args.map(std::path::PathBuf::from).collect());

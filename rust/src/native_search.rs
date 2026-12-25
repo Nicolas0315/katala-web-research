@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    contracts: contracts::Sparse,
     top: Option<pairwise::Model>,
     context: Option<context::Context>,
     rescue: bool,
@@ -284,6 +285,9 @@ impl Index {
         if let Some(p) = std::env::var_os("KWR_SECTIONS") {
             idx.sections = sections::Sections::load(p.into(), &idx.docs)?;
         }
+        if let Some(path) = std::env::var_os("KWR_CONTRACTS") {
+            idx.contracts = contracts::load(path.into(), &idx.docs)?;
+        }
         Ok(idx)
     }
     #[cfg(feature = "neural")]
@@ -367,7 +371,11 @@ impl Index {
         #[cfg(feature = "neural")]
         let signals = if let Some(model) = &self.models {
             let lexical = score.clone();
-            let dense = model.score(&goal, &mut score)?;
+            let dense = model.score(
+                &goal,
+                &mut score,
+                std::env::var("KWR_E5_GLOSS").as_deref() == Ok("1"),
+            )?;
             Some((lexical, dense, score.clone()))
         } else {
             None
@@ -425,6 +433,17 @@ impl Index {
             for (i, (s, x)) in score.iter_mut().zip(v).enumerate() {
                 if *s > 0. {
                     *s += 0.012 * x * context_weight(self.calibrated, &self.hosts[i]);
+                }
+            }
+        }
+        if !self.contracts.is_empty() {
+            let q = contracts::query(&goal);
+            if q != 0 {
+                for (id, m) in &self.contracts {
+                    let s = &mut score[*id];
+                    if *s > 0. {
+                        *s += 0.016 * contracts::similarity(q, *m);
+                    }
                 }
             }
         }

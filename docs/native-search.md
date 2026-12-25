@@ -274,3 +274,21 @@ stage blends pairwise scores on the top five with the existing ranking.
 Run kwr-local domains-md LABELS BASE1 BASE2 TEST1 TEST2 to render a
 per-topic Markdown comparison. Each trace pair must have equal round
 counts, identical query order and stable predictions.
+
+### P20 bilingual contracts and specialist routing
+
+Run kwr-local extract-contracts ARCHIVE.db and redirect stdout to
+contracts.json. This reads the local pages table read-only, extracting
+Rust declarations and NumPy parameter and return sections from the first
+4096 characters. The parser is heuristic and partial. Set KWR_CONTRACTS
+to this file to load a sparse index of title, argument and return masks.
+The shared 24-concept Japanese/English vocabulary supplements dense
+retrieval. KWR_E5_GLOSS=1 optionally expands only the adaptive E5 query.
+Leave it unset for the selected P20 configuration.
+
+Run kwr-local fit-specialists LABELS TRACE [LABELS TRACE ...] with
+audited training data, redirect stdout to a JSON file and set KWR_TOP
+to its path. Each family with at least 32 within-family pairs gets a 50/50
+blend of global and local weights. Routing uses the candidate URL.
+Legacy flat weight arrays still work. Keep tuning and evaluation data
+out of training. No archive, labels or fitted weights belong in Git.

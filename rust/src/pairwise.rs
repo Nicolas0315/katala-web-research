@@ -15,7 +15,22 @@ struct Trace {
     urls: Vec<String>,
     shortlist: Vec<String>,
 }
-pub struct Model(Features);
+type Groups = std::collections::BTreeMap<String, Features>;
+pub struct Model(Features, Groups);
+fn family(url: &str) -> &'static str {
+    for (prefix, f) in [
+        ("https://doc.rust-lang.org/", "rust"),
+        ("https://numpy.org/", "numpy"),
+        ("https://developer.mozilla.org/ja/docs/Web/API/", "api"),
+        ("https://developer.mozilla.org/ja/docs/Web/CSS/", "css"),
+        ("https://docs.kernel.org/", "linux"),
+    ] {
+        if url.starts_with(prefix) {
+            return f;
+        }
+    }
+    "other"
+}
 
 pub fn cues(q: &str, url: &str) -> f64 {
     let Ok(u) = url::Url::parse(url) else {
@@ -115,17 +130,29 @@ fn dot(w: &Features, x: &Features) -> f64 {
 }
 impl Model {
     pub fn load(path: PathBuf) -> Result<Self> {
-        let w: Features = serde_json::from_reader(File::open(path)?)?;
-        if w.iter().any(|v| !v.is_finite() || v.abs() > 100.) {
+        let value: Value = serde_json::from_reader(File::open(path)?)?;
+        let mut groups: Groups = if value.is_array() {
+            std::collections::BTreeMap::from([("global".into(), serde_json::from_value(value)?)])
+        } else {
+            serde_json::from_value(value)?
+        };
+        let w = groups.remove("global").ok_or("missing global weights")?;
+        if w.iter()
+            .chain(groups.values().flatten())
+            .any(|v| !v.is_finite() || v.abs() > 100.)
+        {
             return Err("invalid preference weights".into());
         }
-        Ok(Self(w))
+        Ok(Self(w, groups))
     }
     pub fn score(&self, q: &str, url: &str, rank: usize, prior: usize) -> f64 {
-        dot(&self.0, &features(q, url, rank, prior))
+        dot(
+            self.1.get(family(url)).unwrap_or(&self.0),
+            &features(q, url, rank, prior),
+        )
     }
 }
-fn examples(l: &Label, r: &Trace) -> Result<Vec<Features>> {
+fn examples(l: &Label, r: &Trace) -> Result<Vec<(Option<&'static str>, Features)>> {
     if l.id != r.id
         || l.gold.is_empty()
         || r.urls.len() > 5
@@ -147,24 +174,28 @@ fn examples(l: &Label, r: &Trace) -> Result<Vec<Features>> {
                 .ok_or("missing prior")?,
         );
         if learn::accepted(&l.gold, url) {
-            good.push(x)
+            good.push((family(url), x))
         } else {
-            bad.push(x)
+            bad.push((family(url), x))
         }
     }
     let mut pairs = vec![];
-    for a in good {
-        for b in &bad {
-            pairs.push(std::array::from_fn(|i| a[i] - b[i]));
+    for (fa, a) in good {
+        for &(fb, b) in &bad {
+            pairs.push((
+                (fa == fb).then_some(fa),
+                std::array::from_fn(|i| a[i] - b[i]),
+            ));
         }
     }
     Ok(pairs)
 }
-pub fn train(paths: Vec<PathBuf>) -> Result<()> {
+pub fn train(grouped: bool, paths: Vec<PathBuf>) -> Result<()> {
     if !paths.len().is_multiple_of(2) {
         return Err("fit-top LABELS TRACE ...".into());
     }
     let mut pairs = vec![];
+    let mut groups = std::collections::BTreeMap::<String, Vec<Features>>::new();
     for p in paths.chunks_exact(2) {
         let labels: Vec<Label> = serde_json::from_reader(File::open(&p[0])?)?;
         let rows: Vec<Trace> = serde_json::from_reader(File::open(&p[1])?)?;
@@ -179,16 +210,37 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
             return Err("invalid rounds".into());
         }
         for (l, r) in labels.iter().zip(rows) {
-            pairs.extend(examples(l, &r)?);
+            for (key, pair) in examples(l, &r)? {
+                if grouped && let Some(k) = key {
+                    groups.entry(k.into()).or_default().push(pair);
+                }
+                pairs.push(pair);
+            }
         }
     }
     if pairs.is_empty() {
         return Err("no preference pairs".into());
     }
+    let global = fit(&pairs);
+    if grouped {
+        let mut models = Groups::from([("global".into(), global)]);
+        for (k, v) in groups {
+            if v.len() >= 32 {
+                let local = fit(&v);
+                models.insert(k, std::array::from_fn(|i| 0.5 * (local[i] + global[i])));
+            }
+        }
+        serde_json::to_writer(std::io::stdout().lock(), &models)?;
+    } else {
+        serde_json::to_writer(std::io::stdout().lock(), &global)?;
+    }
+    Ok(())
+}
+fn fit(pairs: &[Features]) -> Features {
     let mut w = [0.; 5];
     for _ in 0..100 {
         let mut grad = [0.; 5];
-        for x in &pairs {
+        for x in pairs {
             let step = 1. / (1. + dot(&w, x).exp());
             for i in 0..5 {
                 grad[i] += step * x[i];
@@ -198,8 +250,7 @@ pub fn train(paths: Vec<PathBuf>) -> Result<()> {
             w[i] += grad[i] / pairs.len() as f64 - 0.01 * w[i];
         }
     }
-    serde_json::to_writer(std::io::stdout().lock(), &w)?;
-    Ok(())
+    w
 }
 #[test]
 fn semantic_paths() {
@@ -281,4 +332,34 @@ fn return_type_needs_local_evidence() {
     assert_eq!(return_hint("有効かどうか", url, "真偽値を返します"), 1.);
     assert_eq!(return_hint("有効かどうか", url, "真偽値を渡します"), 0.);
     assert_eq!(return_hint("文字列", url, "真偽値を返します"), 0.);
+}
+
+#[test]
+fn route_by_page() {
+    let m = Model([0.; 5], Groups::from([("numpy".into(), [1.; 5])]));
+    assert!(m.score("平均", "https://numpy.org/mean", 0, 0) > 0.);
+    assert_eq!(m.score("平均", "https://numpy.org.example/mean", 0, 0), 0.);
+}
+
+#[test]
+fn mixed_pairs_only_train_global() {
+    let urls = vec![
+        "https://numpy.org/a".to_owned(),
+        "https://doc.rust-lang.org/b".to_owned(),
+        "https://numpy.org/c".to_owned(),
+    ];
+    let l = Label {
+        id: "x".into(),
+        query: "平均".into(),
+        gold: vec![urls[0].clone()],
+    };
+    let r = Trace {
+        id: "x".into(),
+        urls: urls.clone(),
+        shortlist: urls,
+    };
+    let p = examples(&l, &r).unwrap();
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[0].0, None);
+    assert_eq!(p[1].0, Some("numpy"));
 }

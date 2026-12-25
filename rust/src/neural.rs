@@ -207,11 +207,23 @@ impl Models {
         }
         Ok(s)
     }
-    pub fn score(&self, q: &str, score: &mut [f64]) -> Result<(Vec<f64>, Vec<f64>)> {
+    pub fn score(
+        &self,
+        q: &str,
+        score: &mut [f64],
+        bilingual: bool,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
         let (dense, aux) = if self.adaptive {
             let first = self.similarities(q)?;
             let extra = if uncertain(&first) {
                 {
+                    let enriched;
+                    let query = if bilingual {
+                        enriched = super::contracts::bilingual(q);
+                        &enriched
+                    } else {
+                        q
+                    };
                     let (dir, cache, docs, cell) = self.deferred.as_ref().ok_or("missing E5")?;
                     cell.get_or_init(|| {
                         Self::single(dir, cache, docs, true, false)
@@ -220,7 +232,7 @@ impl Models {
                     })
                     .as_ref()
                     .map_err(Clone::clone)?
-                    .similarities(q)?
+                    .similarities(query)?
                 }
             } else {
                 Vec::new()
