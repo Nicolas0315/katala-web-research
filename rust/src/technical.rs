@@ -744,3 +744,77 @@ fn separate_operator_directions() {
         )
     );
 }
+
+pub fn rust_contrast(goal: &str, docs: &[(String, String, String)], hits: &mut [(usize, f64)]) {
+    let q = query(goal);
+    for (i, s) in hits {
+        let Some(path) = docs[*i].0.strip_prefix("https://doc.rust-lang.org/std/") else {
+            continue;
+        };
+        let sig = page(&docs[*i].0);
+        let name = path.rsplit('/').next().unwrap_or("");
+        let mut delta: f64 = 0.;
+        for (terms, head) in [
+            ("定数|最大値|最小値", "constant."),
+            ("トレイト", "trait."),
+            ("列挙型", "enum."),
+            ("構造体", "struct."),
+            ("型別名|別名", "type."),
+            ("関数", "fn."),
+        ] {
+            if terms.split('|').any(|x| goal.contains(x)) && name.starts_with(head) {
+                delta += 0.03
+            }
+        }
+        if q.width > 0 && sig.width > 0 {
+            delta += if q.width == sig.width { 0.03 } else { -0.045 };
+            if q.kind != 0 && sig.kind != b'm' {
+                delta += if q.kind == sig.kind { 0.02 } else { -0.03 }
+            }
+        }
+        if q.lanes != 0 && sig.lanes != 0 {
+            delta += if q.lanes == sig.lanes { 0.05 } else { -0.05 }
+        }
+        if goal.contains("マスク") && sig.kind == b'm' {
+            delta += 0.04
+        }
+        let terms = path.split(['.', '/', '_']).collect::<Vec<_>>();
+        for (cue, key) in [
+            ("ポインタ幅", "usize"),
+            ("先頭", "leading"),
+            ("末尾", "trailing"),
+            ("零以外", "nonzero"),
+            ("連結", "join"),
+            ("環境変数", "env"),
+            ("変換", "from"),
+            ("切り捨て", "trunc"),
+            ("反復", "iter"),
+            ("桁あふれ", "overflowing"),
+        ] {
+            if goal.contains(cue) && terms.contains(&key) && !(key == "usize" && q.kind == b'i') {
+                delta += 0.025;
+            }
+        }
+        if q.width != 0
+            && q.kind != 0
+            && terms.contains(&format!("{}{}", q.kind as char, q.width).as_str())
+            && q.lanes == 0
+        {
+            delta += 0.038
+        }
+        *s += delta.clamp(-0.08, 0.09);
+    }
+}
+#[test]
+fn contrast_keeps_matching_simd_shape() {
+    let docs = ["u32x8", "u32x4", "i32x8"].map(|n| {
+        (
+            format!("https://doc.rust-lang.org/std/simd/type.{n}.html"),
+            String::new(),
+            String::new(),
+        )
+    });
+    let mut h = [(0, 0.), (1, 0.), (2, 0.)];
+    rust_contrast("符号なし三十二ビット整数八個", &docs, &mut h);
+    assert!(h[0].1 > h[1].1 && h[0].1 > h[2].1);
+}
