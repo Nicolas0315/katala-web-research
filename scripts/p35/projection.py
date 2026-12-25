@@ -16,11 +16,15 @@ class Projection:
         self.process = None
         if path.stat().st_size != 1024 * 1024 * 4:
             raise ValueError("Wrong adapter length")
-        if mode == "rust":
+        if mode in ("rust", "rust-batch"):
             binary = os.environ["KWR_PROJECTION_BINARY"]
             if not os.path.isabs(binary):
                 raise ValueError("Expected an absolute local executable path")
-            self.process = subprocess.Popen([binary, "project", path], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self.process = subprocess.Popen(
+                [binary, "project-batch" if mode == "rust-batch" else "project", path],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            )
             atexit.register(self.close)
             try:
                 os.set_blocking(self.process.stdin.fileno(), False)
@@ -50,24 +54,26 @@ class Projection:
             self.process = None
 
     @staticmethod
-    def _exchange(p, data, timeout=2.0):
+    def _exchange(p, data, timeout=2.0, size=4096):
         deadline = time.monotonic() + timeout
         reply = bytearray()
-        while len(reply) < 4096:
+        while len(reply) < size:
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError("Projection worker stalled")
-            readable, writable, _ = select.select([] if data else [p.stdout], [p.stdin] if data else [], [], left)
+            readable, writable, _ = select.select([p.stdout], [p.stdin] if data else [], [], left)
             if writable:
                 data = data[os.write(p.stdin.fileno(), data) :]
-            elif readable:
-                chunk = os.read(p.stdout.fileno(), 4096 - len(reply))
+            if readable:
+                chunk = os.read(p.stdout.fileno(), size - len(reply))
                 if not chunk:
                     raise OSError("Truncated projection reply")
                 reply.extend(chunk)
+        if data:
+            raise OSError("Premature projection reply")
         return reply
 
-    def __call__(self, x):
+    def __call__(self, x, metric=None):
         if len(x) == 0:
             return x
         x = np.ascontiguousarray(x, dtype="<f4")
@@ -82,12 +88,23 @@ class Projection:
             rows = []
             if p is None:
                 raise RuntimeError("Projection closed")
-            for row in x:
-                rows.append(np.frombuffer(self._exchange(p, row.tobytes()), dtype="<f4"))
-            y = np.stack(rows)
+            if self.mode == "rust-batch":
+                scale = np.ones(1024, dtype="<f4") if metric is None else np.asarray(metric, dtype="<f4")
+                if scale.shape != (1024,):
+                    raise ValueError("Expected 1024 scales")
+                for i in range(0, len(x), 8):
+                    batch = x[i : i + 8]
+                    payload = bytes([len(batch)]) + scale.tobytes() + batch.tobytes()
+                    reply = self._exchange(p, payload, size=batch.nbytes)
+                    rows.append(np.frombuffer(reply, dtype="<f4").reshape(-1, 1024))
+                y = np.concatenate(rows)
+            else:
+                for row in x:
+                    rows.append(np.frombuffer(self._exchange(p, row.tobytes()), dtype="<f4"))
+                y = np.stack(rows)
         if y.shape != x.shape or not np.isfinite(y).all():
             raise ValueError("Invalid projection result")
-        if self.mode == "rust":
+        if self.mode in ("rust", "rust-batch"):
             norms = np.linalg.norm(y, axis=1)
             if not np.all(np.isclose(norms, 1, atol=1e-5) | np.all(x == 0, axis=1)):
                 raise ValueError("Expected normalized worker output")

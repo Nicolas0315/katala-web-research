@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 
@@ -338,14 +339,19 @@ class Pipeline:
                     and bilingual_sections.matches(requests[i].query)
                 ]
                 q = embeddings[selected]
+                fused = False
                 if self.projection is not None and selected:
                     try:
-                        q = self.projection(q)
+                        if self.projection.mode == "rust-batch":
+                            q = self.projection(q, self.metric)
+                            fused = True
+                        else:
+                            q = self.projection(q)
                     except (OSError, ValueError, RuntimeError):
                         self.projection.close()
                         self.projection = None
                         print("Section projection unavailable; using original embeddings", file=sys.stderr, flush=True)
-                if selected and self.metric is not None:
+                if selected and self.metric is not None and not fused:
                     q = q * self.metric
                     q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-8)
                 for i, scores in zip(selected, q @ vectors.T, strict=True):
@@ -370,6 +376,14 @@ class Pipeline:
                     if not self.has_supplement:
                         limits.update(lesson=11, reference=12, library=9, manual=4, cargo=0)
                         limits["edition-guide"] = limits["style-guide"] = 0
+                    goal = parallel_terms.positive(requests[i].query)
+                    if self.has_supplement:
+                        if re.search("入門書|(?:旧版|新版|新しい版)の(?:本|章|書籍)", goal):
+                            limits["book"] = 10
+                        elif re.search("移行|エディション|旧版から|後方互換", goal):
+                            limits["edition-guide"] = 10
+                        elif "言語仕様" in goal:
+                            limits["reference"] = 14
                     maxima = np.full(self.page_count, -np.inf, dtype=scores.dtype)
                     np.maximum.at(maxima, self.page_index, scores)
                     winners = np.flatnonzero(scores == maxima[self.page_index])
@@ -401,7 +415,7 @@ class Pipeline:
                             shortlist.append(j)
                         if len(semantic) == 64:
                             break
-                    query = parallel_terms.positive(requests[i].query)
+                    query = goal
                     if need_cross(semantic, os.getenv("KWR_PASSAGE_CROSS", "off")) and (
                         examples.LANGUAGE.search(query)
                         or examples.kind(query)
