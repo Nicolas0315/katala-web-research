@@ -381,3 +381,11 @@ Use select-sources INDEX RULES EXCLUDED_URLS to produce an ordered manifest for 
 Enable KWR_RANK29=1 to search local React and TypeScript passages from KWR_SECTIONS (read-only SQLite, matching index URLs only), contrast Rust types, and retain infrastructure candidates within the existing limit. Missing pages are not downloaded. Keep this experiment disabled until validated on your workload.
 
 Use exclude-sources LEGACY [LABELS ...] to merge a frozen URL array and later gold or training rows. Use filter-operations INPUT to reject additional non-procedural requests after join-operations. Review ambiguity separately. For trusted local binaries run native_trace compare BASE TRIAL NEW_DIRECTORY INDEX MODELS CACHE INTENT WARMUP BLIND ROUNDS. It rejects identical executables and runs baseline, trial, trial, baseline with KWR_RANK29 set only on trial. Use evaluate-pair on the resulting base, base2, trial and trial2 traces. Never pass the answer key to the trace runner.
+
+### P30 retrieval experiments
+
+Set KWR_RANK30=1 to build an additional in-memory BM25 index from document bodies and titles. The top six lexical matches compete within the existing 64 slots independently of dense scores. With KWR_CONTRAST, the encoder uses up to four similar historical query vectors to blend positive-minus-negative document directions into each query. This is an inference adapter and does not update the transformer checkpoint.
+
+Run kwr-local mine-errors LABELS TRACE [LABELS TRACE ...] on training runs only. It takes the first same-origin error preceding any accepted URL in the first trace round for each query. Point KWR_ERRORS at the resulting JSON to learn signed query-to-route features used during final reranking. Keep these inputs private. With KWR_COMPARE30=1 the compare runner varies KWR_RANK30 instead of KWR_RANK29.
+
+The optional command-docs MANIFEST command retrieves up to 200 lines of public Redis and npm documentation from their upstream GitHub repositories. Use one family and lowercase command name per line (for example, redis append or npm install). Output is JSONL. Capture it to a new temporary file and verify success before appending to a local index. Branch contents can change. Retain snapshot hashes for comparisons. No network requests occur during local search.

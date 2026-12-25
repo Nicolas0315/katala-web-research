@@ -97,6 +97,8 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_RANK26").map(|p| ("KWR_RANK26", p)))
             .envs(std::env::var_os("KWR_RANK27").map(|p| ("KWR_RANK27", p)))
             .envs(std::env::var_os("KWR_RANK28").map(|p| ("KWR_RANK28", p)))
+            .envs(std::env::var_os("KWR_RANK30").map(|p| ("KWR_RANK30", p)))
+            .envs(std::env::var_os("KWR_ERRORS").map(|p| ("KWR_ERRORS", p)))
             .envs(std::env::var_os("KWR_RANK29").map(|p| ("KWR_RANK29", p)))
             .envs(std::env::var_os("KWR_COMPACT").map(|p| ("KWR_COMPACT", p)))
             .envs(std::env::var_os("KWR_XLM").map(|p| ("KWR_XLM", p)))
@@ -265,9 +267,14 @@ fn compare(args: &[std::ffi::OsString]) -> Result<()> {
         ("base2", base, false),
     ] {
         let mut child = Command::new(std::env::current_exe()?);
-        child.arg(bin).args(workload).env_remove("KWR_RANK29");
+        let switch = if std::env::var("KWR_COMPARE30").as_deref() == Ok("1") {
+            "KWR_RANK30"
+        } else {
+            "KWR_RANK29"
+        };
+        child.arg(bin).args(workload).env_remove(switch);
         if enabled {
-            child.env("KWR_RANK29", "1");
+            child.env(switch, "1");
         }
         let status = child
             .stdout(File::create_new(root.join(format!("{name}.json")))?)
