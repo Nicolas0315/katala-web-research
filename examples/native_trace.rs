@@ -82,6 +82,7 @@ fn main() -> Result<()> {
             .envs(std::env::var_os("KWR_CONTRAST").map(|p| ("KWR_CONTRAST", p)))
             .envs(std::env::var_os("KWR_BODY_MODEL").map(|p| ("KWR_BODY_MODEL", p)))
             .envs(std::env::var_os("KWR_PASSAGE_RESCUE").map(|p| ("KWR_PASSAGE_RESCUE", p)))
+            .envs(std::env::var_os("KWR_DOMAIN_RECOVERY").map(|p| ("KWR_DOMAIN_RECOVERY", p)))
             .envs(std::env::var_os("KWR_ENCODER").map(|p| ("KWR_ENCODER", p)))
             .envs(std::env::var_os("KWR_RANKER").map(|p| ("KWR_RANKER", p)))
             .env("KWR_INTENT_MODEL", &a[4])

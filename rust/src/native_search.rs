@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    domain_recovery: bool,
     passage_rescue: bool,
     body: Option<(body::Model, Vec<body::Passage>)>,
     intent: Option<intent::Model>,
@@ -93,7 +94,9 @@ impl Index {
         field(parsed.path(), 0.5);
         field(body, 1.);
         let host = parsed.host_str().unwrap_or_default();
-        if matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org") {
+        let recover = self.domain_recovery
+            && matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org");
+        if recover {
             let intro = clean_intro(body);
             field(&intro, 2.2);
             let words = parsed
@@ -158,7 +161,7 @@ impl Index {
             .take(3)
             .collect::<Vec<_>>()
             .join(" ");
-        let intro = if matches!(host, "docs.python.org" | "ja.react.dev" | "numpy.org") {
+        let intro = if recover {
             clean_intro(body)
         } else {
             body.chars().take(150).collect()
@@ -173,7 +176,10 @@ impl Index {
         Ok(())
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let mut idx = Self::default();
+        let mut idx = Self {
+            domain_recovery: std::env::var("KWR_DOMAIN_RECOVERY").as_deref() == Ok("1"),
+            ..Self::default()
+        };
         if path.extension().is_some_and(|v| v == "db" || v == "sqlite") {
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let mut stmt = db.prepare("SELECT url,title,content FROM pages ORDER BY rowid")?;
@@ -274,7 +280,9 @@ impl Index {
                 }
             }
         }
-        if let Some(domain) = target_domain(&goal) {
+        if self.domain_recovery
+            && let Some(domain) = target_domain(&goal)
+        {
             for (s, h) in score.iter_mut().zip(&self.hosts) {
                 if *s > 0. && h == domain {
                     *s += 0.045;
@@ -714,4 +722,22 @@ fn ambiguous_domains_abstain() {
     assert_eq!(target_domain("配列の軸"), Some("numpy.org"));
     assert_eq!(target_domain("モジュールで配列を扱う"), None);
     assert_eq!(target_domain("書き出し"), None);
+}
+
+#[test]
+fn domain_recovery_is_opt_in() -> Result<()> {
+    for host in ["numpy.org", "docs.python.org", "ja.react.dev"] {
+        let doc = json!({"url":format!("https://{host}/alpha.html"),"title":"Title","content":"API Reference alpha"});
+        let mut baseline = Index::default();
+        baseline.add(doc.clone())?;
+        let mut experiment = Index {
+            domain_recovery: true,
+            ..Index::default()
+        };
+        experiment.add(doc)?;
+        assert!(baseline.views[0].ends_with("API Reference alpha"));
+        assert!(experiment.views[0].ends_with("Title alpha"));
+        assert!(experiment.postings["alpha"][0].1 > baseline.postings["alpha"][0].1);
+    }
+    Ok(())
 }
