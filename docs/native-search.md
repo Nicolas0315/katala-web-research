@@ -152,3 +152,22 @@ request. The key aligns rows after reordering and is not authentication.
 HTTP_STATUS lines contain original URL, status and effective URL. Only
 unchanged 200 responses qualify. Duplicate keys are errors. Inspect the
 remaining prompts for ambiguity and run check-split before evaluation.
+
+### P14 candidate retention
+
+KWR_RETENTION=1 is experimental. When KWR_OPERATIONS=1, a classifier vote
+with margin at least 0.18 gates the numerical expansion. Without a decisive
+vote only more specific numerical phrases qualify. In neural search, the
+strongest dense and lexical results and up to six results from a confidently
+predicted host can re-enter the 64 candidates. The dense and lexical leaders
+are also protected at the shortlist boundary (floor 11 when available).
+These protections precede any optional passage rescue and do not pin the
+final top five. Defaults are unchanged.
+
+For a held-out operation set, pass prior label files after the corpus in
+`make-labels CANDIDATES CORPUS PRIOR_LABELS...`. This mode excludes prior
+questions, prior canonical gold pages and exact indexed hints, applies the
+operation filter and requires たい. It retains input order within topics.
+Still run check-split with the training data and all prior evaluations.
+In compare-traces, lost_after_rerank counts audited shortlist hits outside
+the top five, and rss_mib is the sampled peak KiB divided by 1024.

@@ -167,6 +167,12 @@ pub fn compare(paths: Vec<std::path::PathBuf>) -> Result<()> {
             return Err("profile mismatch".into());
         }
         let mut report = evaluate(&labels, &rows)?;
+        if let (Some(short), Some(hit)) = (report["shortlist"].as_u64(), report["hit5"].as_u64()) {
+            report["lost_after_rerank"] =
+                json!(short.checked_sub(hit).ok_or("inconsistent shortlist")?);
+        }
+        report["rss_mib"] =
+            json!(profile["sampled_peak_kib"].as_u64().ok_or("missing peak")? as f64 / 1024.);
         report["profile"] = profile;
         reports.push(report);
     }
