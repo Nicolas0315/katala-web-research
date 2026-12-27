@@ -2,10 +2,30 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from katala_web_research.corpus import classify_file, scan_repos
+from katala_web_research.corpus import classify_file, scan_repos, should_include
 
 
 class CorpusTests(unittest.TestCase):
+    def test_doc_selection_is_independent_of_checkout_depth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for depth in (0, 13):
+                with self.subTest(depth=depth):
+                    root = Path(tmp).joinpath(*(["d"] * depth))
+                    repo = root / "sample"
+                    (repo / ".git").mkdir(parents=True)
+                    (repo / "docs").mkdir()
+                    (repo / "docs/guide.md").write_text("# Guide", encoding="utf-8")
+                    (repo / "docs/ignored.bin").write_bytes(b"ignored")
+
+                    documents, warnings = scan_repos(root)
+                    self.assertEqual(warnings, [])
+                    self.assertEqual([doc.rel_path for doc in documents], ["docs/guide.md"])
+
+    def test_relative_path_limit_for_document_suffixes(self):
+        path = Path(*(["d"] * 11), "guide.md")
+        self.assertTrue(should_include(path))
+        self.assertFalse(should_include(Path("extra") / path))
+
     def test_scan_repos_indexes_expected_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "sample"

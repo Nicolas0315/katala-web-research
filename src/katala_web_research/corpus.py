@@ -284,7 +284,7 @@ def iter_candidate_files(repo: Path):
     seen_file_ids: set[tuple[int, int]] = set()
     for name in DEFAULT_INCLUDE_NAME_ORDER:
         path = repo / name
-        if should_include(path):
+        if should_include(path.relative_to(repo)):
             try:
                 resolved = path.resolve()
                 stat = path.stat()
@@ -318,7 +318,7 @@ def iter_candidate_files(repo: Path):
             seen.add(resolved)
             if file_id is not None:
                 seen_file_ids.add(file_id)
-            if should_include(path):
+            if should_include(path.relative_to(repo)):
                 yield path
 
 
@@ -347,6 +347,7 @@ def iter_limited_files(base: Path, *, max_depth: int, max_dirs: int = 50, max_en
 
 
 def should_include(path: Path) -> bool:
+    """Apply inclusion rules to a repository-relative path."""
     if path.name in DEFAULT_INCLUDE_NAMES:
         return True
     return path.suffix.lower() in DEFAULT_INCLUDE_SUFFIXES and len(path.parts) <= 12
