@@ -4,6 +4,7 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path};
 
 #[derive(Default)]
 pub struct Index {
+    independent: Option<parallel_search::Channel>,
     evidence: evidence::Evidence,
     specialist: technical::Specialist,
     tech: technical::Tags,
@@ -114,6 +115,9 @@ impl Index {
         self.hosts
             .push(parsed.host_str().unwrap_or_default().into());
         let id = self.docs.len();
+        if let Some(channel) = &mut self.independent {
+            channel.add(url, title, body);
+        }
         let mut weights: HashMap<String, f64> = HashMap::new();
         let mut field = |s: &str, weight: f64| {
             let words = tokens(s);
@@ -223,6 +227,8 @@ impl Index {
     }
     pub fn load(path: &Path) -> Result<Self> {
         let mut idx = Self {
+            independent: (std::env::var("KWR_RANK30").as_deref() == Ok("1"))
+                .then(parallel_search::Channel::default),
             guide: std::env::var_os("KWR_GUIDE")
                 .map(|p| guide::Guide::load(p.into()))
                 .transpose()?,
@@ -313,6 +319,11 @@ impl Index {
         }
         if std::env::var("KWR_TECH").as_deref() == Ok("1") {
             idx.tech = technical::Tags::new(&idx.docs);
+        }
+        if let Some(channel) = &mut idx.independent
+            && let Some(p) = std::env::var_os("KWR_ERRORS")
+        {
+            channel.train(serde_json::from_reader(File::open(p)?)?);
         }
         Ok(idx)
     }
@@ -661,6 +672,21 @@ impl Index {
             hits.sort_by(order);
             retain_evidence(&mut hits, 64, &keep);
         }
+        if let Some(channel) = &self.independent {
+            let standalone = channel.retrieve(&goal);
+            let mut preferred = Vec::new();
+            for (r, (i, _)) in standalone.into_iter().take(6).enumerate() {
+                let bump = 0.16 / (5 + r) as f64;
+                if let Some(h) = hits.iter_mut().find(|h| h.0 == i) {
+                    h.1 += bump;
+                } else {
+                    hits.push((i, score[i] + bump));
+                }
+                preferred.push(i);
+            }
+            hits.sort_by(order);
+            retain_evidence(&mut hits, 64, &preferred);
+        }
         self.evidence.apply(&goal, &mut hits);
         self.tech.apply(&goal, &mut hits);
         let enhanced = std::env::var("KWR_RANK26").as_deref() == Ok("1");
@@ -928,6 +954,10 @@ impl Index {
         }
         if self.recall {
             technical::rust_contrast(&goal, &self.docs, &mut hits);
+            hits.sort_by(order);
+        }
+        if let Some(channel) = &self.independent {
+            channel.rank(&goal, &mut hits);
             hits.sort_by(order);
         }
         if protected.len() >= 3 {

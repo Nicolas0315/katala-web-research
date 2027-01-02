@@ -118,3 +118,64 @@ fn restrict_snapshot_source() {
     assert!(!official("https://numpy.org/doc/../test.html"));
     assert!(!official("https://example.org/doc/index.html"));
 }
+
+/// Only accept command names. The two upstream origins and paths are fixed.
+pub fn command_docs(path: PathBuf) -> Result<()> {
+    use std::io::Read;
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(18))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut seen = std::collections::BTreeSet::new();
+    for line in BufReader::new(File::open(path)?).lines().take(200) {
+        let line = line?;
+        let (kind, name) = line.split_once(' ').ok_or("expected family and command")?;
+        if name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'-' || b.is_ascii_digit())
+        {
+            return Err("invalid command".into());
+        }
+        let (url, key) = match kind {
+            "redis" => (
+                format!(
+                    "https://raw.githubusercontent.com/redis/docs/main/content/commands/{name}.md"
+                ),
+                "summary: ",
+            ),
+            "npm" => (
+                format!(
+                    "https://raw.githubusercontent.com/npm/cli/latest/docs/lib/content/commands/npm-{name}.md"
+                ),
+                "description: ",
+            ),
+            _ => return Err("unknown family".into()),
+        };
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let response = client.get(&url).send()?.error_for_status()?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err("unexpected status".into());
+        }
+        let mut raw = String::new();
+        response.take(1000001).read_to_string(&mut raw)?;
+        if raw.len() > 1000000 {
+            return Err("oversize command page".into());
+        }
+        let (header, body) = raw.split_once("\n---\n").ok_or("missing front matter")?;
+        let summary = header
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .unwrap_or("");
+        let content = format!("{} {}", summary, body.trim());
+        println!(
+            "{}",
+            json!({"url":url,"title":format!("{kind} {name}"),"content":content})
+        );
+        std::thread::sleep(std::time::Duration::from_millis(180));
+    }
+    Ok(())
+}
