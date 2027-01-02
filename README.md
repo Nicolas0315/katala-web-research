@@ -1,49 +1,94 @@
 # web-research
 
-web-researchは、技術調査や情報収集をローカル環境で行い、出典情報の整理を支援するための開発者向けCLIツールです。検索エンジン経由で情報を取得し、Webページの内容を整形してローカルのデータベースに保存します。保存したデータは全文検索で再参照でき、手元のリポジトリ群と併せて調査ログを整理できます。
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5-003B57?style=flat-square&logo=sqlite&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-stdio-555555?style=flat-square)
+![必須の外部依存なし](https://img.shields.io/badge/required%20dependencies-none-2ea44f?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)
 
-調査したWebページの内容を手元に蓄積して後から検索したい場面や、Webの文書と手元のコードベースを横断して確認し出典付きのまとめ資料を作成したい場面に適しています。
+Web を検索してページを読み、手元の SQLite に保存し、出典付きの報告書にまとめるコマンドラインツールです。保存した資料と手元の Git リポジトリは、あとから横断して検索できます。
 
-本ツールは情報の収集や出典の整理を支援するものであり、取得した情報自体の正しさや最新性を保証するものではありません。調査結果の内容については利用者側での別途確認が必要です。
+*A local-first CLI that searches the web, archives pages in SQLite and writes evidence reports.*
 
-2027年1月2日にリポジトリ名を `katala-web-research` から `web-research` に変更しました。コマンド名（`kwr`、`katala-web-research`）、Pythonパッケージ名、既定の保存先 `.katala-web-research/` は変わりません。既存のクローンの接続先は `git remote set-url origin https://github.com/Nicolas0315/web-research.git` で更新できます。
+[Quick start](#quick-start) • [Architecture](#architecture) • [Performance](#performance) • [Commands](#commands) • [Providers](#provider-posture) • [MCP](#mcp-tools) • [Docs](#documentation-map) • [日本語のローカル検索](#rustxng-と-codex-でローカル文書を検索する)
 
-## 導入前の確認
+| 項目 | 内容 |
+|---|---|
+| 向いている場面 | 調べた Web ページを蓄積して再検索する。Web と手元のコードを並べて確認する |
+| 検索先 | DuckDuckGo、GitHub、OpenAlex、RSS など。SearXNG、Brave、Jina も設定で追加 |
+| API キー | なしで開始可能。一部の検索先だけ環境変数で設定 |
+| 保存先 | 自分で選ぶ 1 個の SQLite ファイル |
+| AI からの利用 | MCP サーバーとして 9 個のツールを提供 |
+| 注意 | 取得した情報の正しさや新しさは保証しません。内容は別途確認してください |
 
-保存済みの資料を検索するには SQLite アーカイブを用意します。Web から新たに収集する操作は外部に通信します。開発環境だけを確認する場合は、次の手順で仮想環境を作成し、`scripts/verify.sh` を実行してください。
-
-**評価**　[2026年5月29日のローカル評価](docs/research-quality-benchmark.md)では固定10ケースを10回実行し、各回のスコアは94でした。これは検索品質の評価です。応答速度は、手元のアーカイブ検索と外部検索を分けて確認してください。
-
-## Install For Local Development
+## Quick start
 
 ```sh
+git clone https://github.com/Nicolas0315/web-research.git
+cd web-research
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e .
-scripts/verify.sh
+
+kwr doctor                                      # 使える検索先を確認
+kwr plan "agentic retrieval source quality"     # 通信せずに検索の計画を作る
+kwr collect "OpenAI Agents SDK handoffs" --limit 8 --read-top 3 --report reports/agents-sdk-handoffs.md
+kwr query "handoff"                             # 保存した資料を検索
 ```
 
-## Rust Migration Preview
+`kwr plan` の出力例：
 
-A native Rust preview is being migrated with the Python implementation retained
-as a compatibility reference. It currently supports local planning, source
-registry matching, archive retrieval, feed registration and file/HTTP(S) refresh,
-stored-feed and normal DuckDuckGo search, engine health, cached page hits, and copy-only archive
-migration. It does not yet replace all `kwr`
-commands. See [the parity ledger](docs/migration/parity.md),
-[setup and rollback instructions](docs/migration/runbook.md), and
-[verification evidence and remaining work](docs/migration/ledger.md).
-Copy migration requires an unused destination in a quiescent directory; see the
-runbook for the concurrent-writer constraint.
-
-```sh
-scripts/rust.sh fetch --locked
-scripts/verify-rust.sh
-# Separate localhost-only HTTP/proxy/TLS fixture gate; requires existing OpenSSL:
-scripts/verify-http.sh
-scripts/verify-providers.sh
-./target/debug/kwr-rs plan "agentic retrieval source quality" --json
+```text
+1. baseline: agentic retrieval source quality
+2. official: agentic retrieval source quality official docs documentation
+3. primary: agentic retrieval source quality GitHub arxiv paper benchmark
+4. critique: agentic retrieval source quality limitations evaluation source quality
 ```
+
+`search`、`read`、`collect`、`investigate` などは外部と通信します。`plan`、`query`、`repos` は手元だけで動きます。開発環境の確認には `scripts/verify.sh` を実行してください。
+
+<details>
+<summary>以前の名前 katala-web-research から移行する場合</summary>
+
+2027年1月2日にリポジトリ名を `katala-web-research` から `web-research` に変更しました。コマンド名（`kwr`、`katala-web-research`）、Pythonパッケージ名、既定の保存先 `.katala-web-research/` は変わりません。既存のクローンの接続先は `git remote set-url origin https://github.com/Nicolas0315/web-research.git` で更新できます。
+
+</details>
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U["kwr CLI"] --> S
+    M["MCP クライアント"] --> S["検索と順位の統合"]
+    S --> W["Web の検索先<br/>DuckDuckGo・GitHub・OpenAlex ほか"]
+    S --> R["ページの読み取り"]
+    R --> A[("SQLite + FTS5<br/>保存と全文検索")]
+    G["手元の Git リポジトリ"] --> A
+    F["RSS・Atom・JSON Feed"] --> A
+    A --> O["出典付きの報告書<br/>Markdown"]
+```
+
+| 領域 | 技術 |
+|---|---|
+| CLI と MCP サーバー | Python 3.11 以上。必須機能は標準ライブラリだけ |
+| 保存と検索 | SQLite、FTS5 全文検索 |
+| 検索結果の統合 | 検索先の状態を反映した Reciprocal Rank Fusion |
+| 意味検索（任意） | ONNX Runtime、多言語 E5、Cross-Encoder。ローカル CPU で実行 |
+| 移行中の実装 | Rust。現状は [対応表](docs/migration/parity.md) を参照 |
+
+設計の詳細は [docs/design.md](docs/design.md) にあります。
+
+## Performance
+
+| 項目 | 実測値 |
+|---|---|
+| 手元の検索 `kwr repos query`（62 文書） | 0.10 秒 |
+| 手元の検索 `kwr repos query`（3,100 文書） | 0.11 秒 |
+| 索引の作成 `kwr repos scan`（3,100 文書） | 1.4 秒、保存先は 41 MB |
+| 調査品質の固定評価 `kwr eval`（10 ケース） | 100 点（合格は 80 点以上） |
+| Web 検索とページ取得 | 未計測（検索先と回線に左右されます） |
+
+<sub>2027-01-02 に Linux（4 vCPU、Xeon 2.30 GHz）、Python 3.13 で測定。検索は 12 回の中央値で、コマンドの起動時間（約 0.10 秒）を含みます。3,100 文書は、このリポジトリを 50 個複製したものです。固定評価は検索計画などの決まった条件を確かめるもので、実際の検索結果の正しさを示す点数ではありません。過去の記録は <a href="docs/research-quality-benchmark.md">benchmark log</a> にあります。</sub>
 
 ## Commands
 
@@ -225,8 +270,10 @@ The stdio server exposes:
 - `kwr.read`
 - `kwr.query`
 - `kwr.repos_query`
+- `kwr.feeds_query`
 - `kwr.brief`
 - `kwr.investigate`
+- `kwr.eval`
 
 `kwr.read` and the pages `kwr.investigate` fetches only reach publicly routable hosts: loopback, private,
 link-local and metadata addresses are refused, including via redirects and DNS answers. Those fetches
@@ -239,6 +286,28 @@ refused, so a tool call cannot create or modify files elsewhere. The CLI `--arch
 It follows the MCP tool discovery and invocation surface: `initialize`, `tools/list`, and `tools/call`.
 
 See [docs/mcp-config-examples.md](docs/mcp-config-examples.md) for client config examples.
+
+## Rust Migration Preview
+
+A native Rust preview is being migrated with the Python implementation retained
+as a compatibility reference. It currently supports local planning, source
+registry matching, archive retrieval, feed registration and file/HTTP(S) refresh,
+stored-feed and normal DuckDuckGo search, engine health, cached page hits, and copy-only archive
+migration. It does not yet replace all `kwr`
+commands. See [the parity ledger](docs/migration/parity.md),
+[setup and rollback instructions](docs/migration/runbook.md), and
+[verification evidence and remaining work](docs/migration/ledger.md).
+Copy migration requires an unused destination in a quiescent directory; see the
+runbook for the concurrent-writer constraint.
+
+```sh
+scripts/rust.sh fetch --locked
+scripts/verify-rust.sh
+# Separate localhost-only HTTP/proxy/TLS fixture gate; requires existing OpenSSL:
+scripts/verify-http.sh
+scripts/verify-providers.sh
+./target/debug/kwr-rs plan "agentic retrieval source quality" --json
+```
 
 ## Verification
 
@@ -310,7 +379,8 @@ codex mcp add katala_local -- "$(command -v python3)" -m katala_web_research.rus
   既定では外部へのフォールバックは無効です。
 - 障害時は warnings、外部検索を試したかどうかは external_attempted で確認できます。
 
-### 日本語の技術検索
+<details>
+<summary>日本語の技術検索</summary>
 
 日本語の助詞と接した識別子や複合語から検索候補を作ります。例えば
 「Gitで変更を一時退避する」は `stash`、「Cargoのワークスペース」は
@@ -322,7 +392,10 @@ codex mcp add katala_local -- "$(command -v python3)" -m katala_web_research.rus
 略語や複数製品を含む質問では製品の推定を誤る場合があります。
 同一アーカイブ内の見出しと本文を外部検索の判定で別ソースとして数えません。
 
-### ローカルの多言語ベクトル検索（任意）
+</details>
+
+<details>
+<summary>ローカルの多言語ベクトル検索（任意）</summary>
 
 [多言語 E5 small の固定版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)
 から `tokenizer.json` と `onnx/model_qint8_avx512_vnni.onnx` を取得して、
@@ -341,7 +414,10 @@ python -m katala_web_research.dense /absolute/path/to/archive.sqlite "$KWR_E5_DI
 上書きできます。文書の更新後は索引を再構築して検索プロセスを再起動してください。
 索引は本文由来のデータを含みます。アーカイブと同様に管理してください。
 
-### 公式コマンドの説明と多言語 Cross-Encoder（任意）
+</details>
+
+<details>
+<summary>公式コマンドの説明と多言語 Cross-Encoder（任意）</summary>
 
 上の E5 索引を作った後、同じアーカイブを指定します。Git・Cargo・Docker の公式マニュアルが
 収録されている場合に説明を抽出し、コマンド名・説明・日本語の別表現で検索できるようにします。
@@ -361,7 +437,10 @@ Apple Silicon で検証しました。E5で候補が得られた検索につい�
 この変数を未設定にすると再評価を省略します。モデルの読み込みに失敗した場合は
 警告付きで元の順位を返します。各モデルはローカルCPUで動作します。
 
-### セクション検索と条件付き再ランキング
+</details>
+
+<details>
+<summary>セクション検索と条件付き再ランキング</summary>
 
 E5 のページ索引と同じスナップショットから、次のコマンドでセクション索引を追加できます。
 
@@ -387,7 +466,10 @@ URLごとに1件選び、最大16ページを候補に加えます。該当箇�
 再評価前の対象製品内の首位に `cross_decision` と `score_gap` を記録します。
 比較用に `KWR_CROSS_MODE=always` を指定すれば、点差による省略を解除できます。
 
-### 日本語の本文索引とCLIの操作意図
+</details>
+
+<details>
+<summary>日本語の本文索引とCLIの操作意図</summary>
 
 ページ・セクション索引と同じアーカイブから用語索引を追加します。
 
@@ -405,7 +487,10 @@ python -m katala_web_research.evidence /absolute/path/to/archive.sqlite "$KWR_E5
 候補から除き、Dockerでは操作の対象と動詞に合うページを優先します。明示的な削除依頼は対象外です。
 語句による推定には限界があり、コマンドの実行可否を判断する機能はありません。
 
-### 正解ラベルを使う追加索引
+</details>
+
+<details>
+<summary>正解ラベルを使う追加索引</summary>
 
 検証用に取り分けた質問と重ならない開発用データを指定します。入力は各要素に
 `query`（質問文）と `gold`（正解URLの配列）を持つJSON配列です。
@@ -420,7 +505,10 @@ python -m katala_web_research.prototypes development.json "$KWR_E5_DIR"
 アーカイブ中に存在するURLだけが対象です。正解ラベルの偏りは順位に影響します。
 データはローカルで管理し、評価中は更新しないでください。KWR_PROTOTYPES=0 で無効化できます。
 
-### 正例・負例の比較による順位付け
+</details>
+
+<details>
+<summary>正例・負例の比較による順位付け</summary>
 
 E5の候補が得られたときは、複数候補の従来スコアとペア比較モデルの値を合わせてから、
 操作意図とCross-Encoderによる調整を行います。句ごとに操作の対象、否定、実行済みの状態を区別します。
@@ -436,3 +524,9 @@ E5の候補が得られたときは、複数候補の従来スコアとペア比
 ```bash
 python -m katala_web_research.pairwise train.jsonl candidate-weights.json
 ```
+
+</details>
+
+## License
+
+[MIT](LICENSE)
