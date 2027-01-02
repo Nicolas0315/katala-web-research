@@ -83,5 +83,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Actions CI workflow.
 - Contribution guide, PR template, and issue templates.
 
-[Unreleased]: https://github.com/Nicolas0315/katala-web-research/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Nicolas0315/katala-web-research/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Nicolas0315/web-research/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Nicolas0315/web-research/releases/tag/v0.1.0

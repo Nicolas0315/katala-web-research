@@ -1,10 +1,12 @@
-# katala-web-research
+# web-research
 
-katala-web-researchは、技術調査や情報収集をローカル環境で行い、出典情報の整理を支援するための開発者向けCLIツールです。検索エンジン経由で情報を取得し、Webページの内容を整形してローカルのデータベースに保存します。保存したデータは全文検索で再参照でき、手元のリポジトリ群と併せて調査ログを整理できます。
+web-researchは、技術調査や情報収集をローカル環境で行い、出典情報の整理を支援するための開発者向けCLIツールです。検索エンジン経由で情報を取得し、Webページの内容を整形してローカルのデータベースに保存します。保存したデータは全文検索で再参照でき、手元のリポジトリ群と併せて調査ログを整理できます。
 
 調査したWebページの内容を手元に蓄積して後から検索したい場面や、Webの文書と手元のコードベースを横断して確認し出典付きのまとめ資料を作成したい場面に適しています。
 
 本ツールは情報の収集や出典の整理を支援するものであり、取得した情報自体の正しさや最新性を保証するものではありません。調査結果の内容については利用者側での別途確認が必要です。
+
+2027年1月2日にリポジトリ名を `katala-web-research` から `web-research` に変更しました。コマンド名（`kwr`、`katala-web-research`）、Pythonパッケージ名、既定の保存先 `.katala-web-research/` は変わりません。既存のクローンの接続先は `git remote set-url origin https://github.com/Nicolas0315/web-research.git` で更新できます。
 
 ## 導入前の確認
 
@@ -112,8 +114,8 @@ Index local Git repositories into the same archive:
 ```sh
 kwr repos scan ~/Documents/GitHub --archive ~/.kwr/research.sqlite
 kwr repos query "web research provider" --archive ~/.kwr/research.sqlite
-kwr repos query "web research provider" --repo katala-web-research --path docs/ --archive ~/.kwr/research.sqlite
-kwr repos query "repo:katala-web-research path:docs/ web research provider" --archive ~/.kwr/research.sqlite
+kwr repos query "web research provider" --repo web-research --path docs/ --archive ~/.kwr/research.sqlite
+kwr repos query "repo:web-research path:docs/ web research provider" --archive ~/.kwr/research.sqlite
 ```
 
 Build a combined brief from web search plus the indexed local corpus:

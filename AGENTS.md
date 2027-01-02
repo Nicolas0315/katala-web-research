@@ -1,4 +1,4 @@
-# katala-web-research
+# web-research
 
 ## Project Delta
 
